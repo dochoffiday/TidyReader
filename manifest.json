@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TidyReader",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Clean up any web page, lay it out in columns, style every element, then print it or save it as a PDF.",
   "icons": {
     "48": "icons/icon.svg",

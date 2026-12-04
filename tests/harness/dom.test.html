@@ -1,0 +1,533 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dom tests</title>
+<pre id="out">running…</pre>
+<div id="sandbox" style="position:absolute;left:0;top:0;width:600px"></div>
+<script type="module">
+import { assert, createRunner } from './runner.js';
+import * as ops from '../../lib/dom-ops.js';
+import { createPicker } from '../../lib/picker.js';
+import { hardenLinksAndImages } from '../../lib/content.js';
+import { EDITOR_CSS } from '../../lib/editor-css.js';
+import { buildCss } from '../../lib/css.js';
+
+const { test, run } = createRunner();
+
+/** Builds `html` inside a shadow root (like the viewer does) and returns { root, shadow, host }. */
+function stage(html) {
+  const host = document.createElement('div');
+  document.getElementById('sandbox').append(host);
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.innerHTML = `<div id="pf-page"><article id="pf-content">${html}</article></div>`;
+  return { host, shadow, root: shadow.querySelector('#pf-content') };
+}
+const $ = (root, sel) => root.querySelector(sel);
+const text = (root) => root.textContent.replace(/\s+/g, ' ').trim();
+
+const ARTICLE = `
+  <header class="pf-header"><h1 class="pf-title">Title</h1><div class="pf-meta"><span class="pf-by">By Me</span></div></header>
+  <p id="intro">Intro paragraph</p>
+  <h2 id="a">Section A</h2><p id="a1">A one</p><p id="a2">A two</p>
+  <h3 id="a-sub">Sub A</h3><p id="as1">Sub text</p>
+  <h2 id="b">Section B</h2><p id="b1">B one</p>
+  <div id="wrap"><div id="inner"><p id="deep">Deep text</p></div></div>
+  <h2 id="c">Section C</h2><p id="c1">C one</p>`;
+
+// ---------------------------------------------------------------- dom-ops
+test('blockTarget: deepest block, null outside root or at root', () => {
+  const { root, shadow } = stage(ARTICLE);
+  assert.equal(ops.blockTarget($(root, '#deep'), root).id, 'deep');
+  const text = $(root, '#deep').firstChild;
+  assert.equal(ops.blockTarget(text, root).id, 'deep');
+  assert.equal(ops.blockTarget(root, root), null);
+  assert.equal(ops.blockTarget(shadow.querySelector('#pf-page'), root), null);
+  const span = document.createElement('span');
+  $(root, '#a1').append(span);
+  assert.equal(ops.blockTarget(span, root).id, 'a1');
+});
+
+test('ancestorTarget widens but never reaches the root', () => {
+  const { root } = stage(ARTICLE);
+  const deep = $(root, '#deep');
+  assert.equal(ops.ancestorTarget(deep, 1, root).id, 'inner');
+  assert.equal(ops.ancestorTarget(deep, 2, root).id, 'wrap');
+  assert.equal(ops.ancestorTarget(deep, 9, root).id, 'wrap');
+});
+
+test('removeElements prunes wrappers that become empty', () => {
+  const { root } = stage(ARTICLE);
+  assert.equal(ops.removeElements(root, [$(root, '#deep')]), 1);
+  assert.equal($(root, '#wrap'), null);
+  assert.ok($(root, '#c'));
+});
+
+test('removeElements ignores nested duplicates and elements outside the root', () => {
+  const { root } = stage(ARTICLE);
+  const outside = document.createElement('p');
+  assert.equal(ops.removeElements(root, [$(root, '#wrap'), $(root, '#deep'), outside, null]), 1);
+});
+
+test('sectionOf: heading plus everything until the next heading of the same or higher level', () => {
+  const { root } = stage(ARTICLE);
+  const ids = ops.sectionOf($(root, '#a')).map((e) => e.id);
+  assert.deepEqual(ids, ['a', 'a1', 'a2', 'a-sub', 'as1']);
+  assert.deepEqual(ops.sectionOf($(root, '#a-sub')).map((e) => e.id), ['a-sub', 'as1']);
+  assert.deepEqual(ops.sectionOf($(root, '#b')).map((e) => e.id), ['b', 'b1', 'wrap']);
+});
+
+test('sectionOf stops before a wrapper that contains the next section heading', () => {
+  const { root } = stage('<h2 id="x">X</h2><p id="x1">one</p><div id="w"><h2>Next</h2><p>two</p></div>');
+  assert.deepEqual(ops.sectionOf($(root, '#x')).map((e) => e.id), ['x', 'x1']);
+});
+
+test('findSectionHeading: from a heading, a paragraph, and a nested paragraph', () => {
+  const { root } = stage(ARTICLE);
+  assert.equal(ops.findSectionHeading($(root, '#b'), root).id, 'b');
+  assert.equal(ops.findSectionHeading($(root, '#a2'), root).id, 'a');
+  assert.equal(ops.findSectionHeading($(root, '#deep'), root).id, 'b');
+  assert.equal(ops.findSectionHeading($(root, '#intro'), root), null);
+});
+
+test('removeFromHere removes the element and everything after it, across ancestors', () => {
+  const { root } = stage(ARTICLE);
+  ops.removeFromHere(root, $(root, '#deep'));
+  assert.equal($(root, '#c'), null);
+  assert.equal($(root, '#c1'), null);
+  assert.equal($(root, '#wrap'), null); // emptied, pruned
+  assert.ok($(root, '#b1'));
+  assert.ok($(root, '#intro'));
+});
+
+test('removeFromHere on a top-level element removes only it and its followers', () => {
+  const { root } = stage(ARTICLE);
+  ops.removeFromHere(root, $(root, '#b'));
+  assert.equal(text(root).includes('Section B'), false);
+  assert.ok(text(root).includes('Sub text'));
+});
+
+test('rangeBetween: siblings, reversed order, and cousins resolve to the common level', () => {
+  const { root } = stage('<p id="p1">1</p><p id="p2">2</p><p id="p3">3</p><div id="d"><p id="p4">4</p></div>');
+  assert.deepEqual(ops.rangeBetween($(root, '#p1'), $(root, '#p3'), root).map((e) => e.id), ['p1', 'p2', 'p3']);
+  assert.deepEqual(ops.rangeBetween($(root, '#p3'), $(root, '#p1'), root).map((e) => e.id), ['p1', 'p2', 'p3']);
+  assert.deepEqual(ops.rangeBetween($(root, '#p2'), $(root, '#p4'), root).map((e) => e.id), ['p2', 'p3', 'd']);
+  assert.deepEqual(ops.rangeBetween($(root, '#d'), $(root, '#p4'), root).map((e) => e.id), ['p4']);
+  assert.deepEqual(ops.rangeBetween($(root, '#p1'), $(root, '#p1'), root).map((e) => e.id), ['p1']);
+});
+
+test('removeBySelector: counts, invalid selectors, no match', () => {
+  const { root } = stage('<p class="ad">a</p><p>b</p><p class="ad">c</p>');
+  assert.equal(ops.removeBySelector(root, '.ad'), 2);
+  assert.equal(ops.removeBySelector(root, '.ad'), 0);
+  assert.equal(ops.removeBySelector(root, '[[nope'), -1);
+  assert.equal(text(root), 'b');
+});
+
+test('quick remove: images, lists, links, empty elements', () => {
+  const { root } = stage('<figure><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></figure><p>keep <a href="https://x.test">link text</a></p><ul><li>x</li></ul><div></div><hr>');
+  const run = (id) => ops.QUICK_REMOVE.find((q) => q.id === id).run(root);
+  assert.equal(run('images'), 1);
+  assert.equal($(root, 'figure'), null, 'emptied figure pruned');
+  assert.equal(run('links'), 1);
+  assert.equal(text(root).includes('link text'), true);
+  assert.equal($(root, 'a'), null);
+  assert.equal(run('lists'), 1);
+  assert.equal(run('rules'), 1);
+  assert.equal(root.children.length, 2, 'paragraph + the empty div');
+  assert.equal(run('empty'), 1);
+  assert.equal(root.children.length, 1);
+});
+
+test('marks: toggleSpan and cycleBreak', () => {
+  const { root } = stage('<p id="p">x</p>');
+  const p = $(root, '#p');
+  assert.equal(ops.toggleSpan(p), true);
+  assert.ok(p.hasAttribute('data-pf-span'));
+  assert.equal(ops.toggleSpan(p), false);
+  assert.deepEqual([ops.cycleBreak(p), ops.cycleBreak(p), ops.cycleBreak(p), ops.cycleBreak(p)], ['page', 'column', '', 'page']);
+});
+
+test('wrapInQuote: neighbouring blocks share one quote, separated blocks each get their own', () => {
+  const { root } = stage('<p id="p1">1</p><p id="p2">2</p><p id="p3">3</p><p id="p4">4</p><p id="p5">5</p>');
+  const r = ops.wrapInQuote(root, [$(root, '#p4'), $(root, '#p2'), $(root, '#p1'), $(root, '#p5')]);
+  assert.deepEqual(r, { quotes: 2, blocks: 4 });
+  const quotes = [...root.querySelectorAll('blockquote')];
+  assert.deepEqual(quotes.map((q) => [...q.children].map((c) => c.id)), [['p1', 'p2'], ['p4', 'p5']]);
+  assert.deepEqual([...root.children].map((c) => c.id || c.localName), ['blockquote', 'p3', 'blockquote'], 'p3 stays between them');
+});
+
+test('wrapInQuote: two whole sections (headings and bodies) become one quote, in order', () => {
+  const { root } = stage(ARTICLE);
+  const picked = [...ops.sectionOf($(root, '#a')), ...ops.sectionOf($(root, '#b'))];
+  const r = ops.wrapInQuote(root, picked);
+  assert.equal(r.quotes, 1);
+  const q = $(root, 'blockquote');
+  assert.deepEqual([...q.children].map((c) => c.id), ['a', 'a1', 'a2', 'a-sub', 'as1', 'b', 'b1', 'wrap']);
+  assert.equal(q.previousElementSibling.id, 'intro');
+  assert.equal(q.nextElementSibling.id, 'c');
+});
+
+test('wrapInQuote: a selected list item quotes the whole list, a table cell the whole table', () => {
+  const { root } = stage('<ul id="u"><li id="l1">one</li><li id="l2">two</li></ul><table id="t"><tbody><tr><td id="c">x</td></tr></tbody></table><p id="end">end</p>');
+  const r = ops.wrapInQuote(root, [$(root, '#l2'), $(root, '#l1'), $(root, '#c')]);
+  assert.deepEqual(r, { quotes: 1, blocks: 2 }, 'the list and the table are neighbours');
+  const q = $(root, 'blockquote');
+  assert.deepEqual([...q.children].map((c) => c.id), ['u', 't']);
+  assert.equal($(root, '#u').children.length, 2, 'the list itself is untouched');
+  assert.equal($(root, 'ul > blockquote'), null, 'a <blockquote> never ends up directly inside the <ul>');
+});
+
+test('wrapInQuote: nested picks collapse to the outer block; the title block, strangers and the root are ignored', () => {
+  const { root } = stage(ARTICLE);
+  const outside = document.createElement('p');
+  const r = ops.wrapInQuote(root, [$(root, '#wrap'), $(root, '#deep'), $(root, '.pf-title'), $(root, '.pf-header'), outside, root]);
+  assert.deepEqual(r, { quotes: 1, blocks: 1 });
+  assert.equal($(root, '#wrap').parentElement.localName, 'blockquote');
+  assert.equal($(root, '.pf-header').parentElement, root, 'header not quoted');
+  assert.deepEqual(ops.wrapInQuote(root, []), { quotes: 0, blocks: 0 });
+  assert.deepEqual(ops.wrapInQuote(root, [$(root, '.pf-title')]), { quotes: 0, blocks: 0 });
+});
+
+test('wrapInQuote: the text of the page is unchanged and quotes can nest', () => {
+  const { root } = stage('<p id="p1">one</p>loose<p id="p2">two</p><p id="p3">three</p>');
+  const before = text(root);
+  ops.wrapInQuote(root, [$(root, '#p1'), $(root, '#p2')]);
+  assert.equal(text(root), before);
+  assert.ok($(root, 'blockquote #p1') && $(root, 'blockquote #p2'));
+  assert.ok($(root, 'blockquote').textContent.includes('loose'), 'loose text between the blocks goes along');
+  ops.wrapInQuote(root, [$(root, '#p1')]);
+  assert.ok($(root, 'blockquote blockquote #p1'), 'an inner quote is allowed');
+});
+
+test('unwrapQuote: removes the nearest quote around each element, keeps the content, ignores the rest', () => {
+  const { root } = stage('<blockquote id="q"><p id="p1">1</p><p id="p2">2</p></blockquote><p id="p3">3</p>');
+  const n = ops.unwrapQuote(root, [$(root, '#p1'), $(root, '#p2'), $(root, '#p3')]);
+  assert.equal(n, 1, 'both paragraphs share the one quote');
+  assert.equal(root.querySelectorAll('blockquote').length, 0);
+  assert.deepEqual([...root.children].map((c) => c.id), ['p1', 'p2', 'p3']);
+  assert.equal(ops.unwrapQuote(root, [$(root, '#p3')]), 0);
+});
+
+test('unwrapQuote: selecting the quote itself works, and only the innermost quote of a nested pair is removed', () => {
+  const { root } = stage('<blockquote id="outer"><blockquote id="inner"><p id="p">x</p></blockquote></blockquote>');
+  assert.equal(ops.unwrapQuote(root, [$(root, '#p')]), 1);
+  assert.ok($(root, '#outer') && !$(root, '#inner'));
+  assert.equal(ops.unwrapQuote(root, [$(root, '#outer')]), 1);
+  assert.equal(root.querySelectorAll('blockquote').length, 0);
+});
+
+test('serialize strips editor classes but keeps real ones', () => {
+  const { root } = stage(ARTICLE);
+  $(root, '#a1').classList.add('pf-h-delete', 'pf-sel');
+  $(root, '#a2').classList.add('pf-h-select');
+  const html = ops.serialize(root);
+  assert.ok(!/pf-h-|pf-sel/.test(html));
+  assert.ok(html.includes('class="pf-header"'));
+  assert.ok(html.includes('pf-title'));
+  assert.ok(/<p id="a1">/.test(html), 'class attribute removed when it ends up empty');
+});
+
+test('hardenLinksAndImages', () => {
+  const { root } = stage('<a href="https://x.test">x</a><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="10" height="10">');
+  hardenLinksAndImages(root);
+  assert.equal($(root, 'a').getAttribute('rel'), 'noopener noreferrer');
+  assert.equal($(root, 'a').getAttribute('target'), '_blank');
+  assert.equal($(root, 'img').getAttribute('referrerpolicy'), 'no-referrer');
+  assert.equal($(root, 'img').hasAttribute('width'), false);
+});
+
+// ---------------------------------------------------------------- picker
+function mouse(type, target, init = {}) {
+  const r = target.getBoundingClientRect();
+  const e = new MouseEvent(type, { bubbles: true, composed: true, cancelable: true, clientX: r.left + 3, clientY: r.top + 3, ...init });
+  target.dispatchEvent(e);
+  return e;
+}
+const key = (k, init = {}) => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...init }));
+const keyUp = (k, init = {}) => document.dispatchEvent(new KeyboardEvent('keyup', { key: k, bubbles: true, ...init }));
+
+function pickerStage(html, initialMode = 'delete') {
+  const s = stage(html);
+  const state = { mode: initialMode, changes: [], selections: [], infos: [] };
+  s.state = state;
+  s.picker = createPicker({
+    shadow: s.shadow,
+    root: s.root,
+    getMode: () => state.mode,
+    onChange: (k) => state.changes.push(k),
+    onSelection: (n) => state.selections.push(n),
+    onInfo: (i) => state.infos.push(i),
+  });
+  return s;
+}
+
+test('picker: hover highlights the block under the pointer, leaving clears it', () => {
+  const s = pickerStage(ARTICLE);
+  mouse('mousemove', $(s.root, '#a1'));
+  assert.ok($(s.root, '#a1').classList.contains('pf-h-delete'));
+  assert.equal(s.state.infos.at(-1).text.startsWith('<p>'), true);
+  mouse('mousemove', $(s.root, '#a2'));
+  assert.ok(!$(s.root, '#a1').classList.contains('pf-h-delete'));
+  s.shadow.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, composed: true, relatedTarget: document.body }));
+  assert.ok(!$(s.root, '#a2').classList.contains('pf-h-delete'));
+  assert.equal(s.state.infos.at(-1), null);
+  s.picker.destroy();
+});
+
+test('picker: click deletes, reports a change, and prevents default', () => {
+  const s = pickerStage(ARTICLE);
+  mouse('mousemove', $(s.root, '#a1'));
+  const e = mouse('click', $(s.root, '#a1'));
+  assert.equal(e.defaultPrevented, true);
+  assert.equal($(s.root, '#a1'), null);
+  assert.deepEqual(s.state.changes, ['delete']);
+  s.picker.destroy();
+});
+
+test('picker: Alt-click deletes a whole section, Ctrl-click everything after', () => {
+  const s = pickerStage(ARTICLE);
+  mouse('click', $(s.root, '#a2'), { altKey: true });
+  assert.equal($(s.root, '#a'), null);
+  assert.equal($(s.root, '#as1'), null);
+  assert.ok($(s.root, '#b'));
+  mouse('click', $(s.root, '#b1'), { ctrlKey: true });
+  assert.equal($(s.root, '#c1'), null);
+  assert.equal($(s.root, '#b1'), null);
+  assert.ok($(s.root, '#b'), 'heading before the click stays');
+  assert.deepEqual(s.state.changes, ['section', 'to-end']);
+  s.picker.destroy();
+});
+
+test('picker: hovering with Alt / Ctrl previews the whole range', () => {
+  const s = pickerStage(ARTICLE);
+  mouse('mousemove', $(s.root, '#a1'));
+  keyUp('x');
+  key('Alt', { altKey: true });
+  const marked = [...s.root.querySelectorAll('.pf-h-delete')].map((e) => e.id);
+  assert.deepEqual(marked, ['a', 'a1', 'a2', 'a-sub', 'as1']);
+  keyUp('Alt');
+  assert.equal(s.root.querySelectorAll('.pf-h-delete').length, 1);
+  s.picker.destroy();
+});
+
+test('picker: select mode toggles, Shift-click selects a range, Delete removes the selection', () => {
+  const s = pickerStage('<p id="p1">1</p><p id="p2">2</p><p id="p3">3</p><p id="p4">4</p>', 'select');
+  mouse('click', $(s.root, '#p1'));
+  assert.equal(s.picker.selectionCount, 1);
+  mouse('click', $(s.root, '#p3'), { shiftKey: true });
+  assert.equal(s.picker.selectionCount, 3);
+  assert.ok($(s.root, '#p2').classList.contains('pf-sel'));
+  mouse('click', $(s.root, '#p2'));
+  assert.equal(s.picker.selectionCount, 2, 'plain click toggles');
+  key('Delete');
+  assert.deepEqual([...s.root.children].map((e) => e.id), ['p2', 'p4']);
+  assert.equal(s.picker.selectionCount, 0);
+  s.picker.destroy();
+});
+
+test('picker: Wrap in quote puts the selection in one quote, clears the selection and reports a change', () => {
+  const s = pickerStage('<p id="p1">1</p><p id="p2">2</p><p id="p3">3</p>', 'select');
+  mouse('click', $(s.root, '#p1'));
+  mouse('click', $(s.root, '#p2'), { shiftKey: true });
+  assert.equal(s.picker.selectionCount, 2);
+  const r = s.picker.wrapSelectedInQuote();
+  assert.deepEqual(r, { quotes: 1, blocks: 2 });
+  assert.equal(s.picker.selectionCount, 0);
+  assert.deepEqual([...$(s.root, 'blockquote').children].map((c) => c.id), ['p1', 'p2']);
+  assert.equal(s.root.querySelectorAll('.pf-sel').length, 0, 'no highlight left behind');
+  assert.deepEqual(s.state.changes, ['quote']);
+  s.picker.destroy();
+});
+
+test('picker: Remove quote unwraps the quote around the selection; with nothing to do it keeps the selection', () => {
+  const s = pickerStage('<blockquote><p id="p1">1</p></blockquote><p id="p2">2</p>', 'select');
+  mouse('click', $(s.root, '#p2'));
+  assert.equal(s.picker.unquoteSelected(), 0);
+  assert.equal(s.picker.selectionCount, 1, 'selection kept');
+  assert.deepEqual(s.state.changes, []);
+  mouse('click', $(s.root, '#p2')); // deselect
+  mouse('click', $(s.root, '#p1'));
+  assert.equal(s.picker.unquoteSelected(), 1);
+  assert.equal(s.root.querySelectorAll('blockquote').length, 0);
+  assert.deepEqual(s.state.changes, ['unquote']);
+  s.picker.destroy();
+});
+
+test('picker: Wrap in quote with nothing selected, or only the title block, changes nothing', () => {
+  const s = pickerStage(ARTICLE, 'select');
+  assert.deepEqual(s.picker.wrapSelectedInQuote(), { quotes: 0, blocks: 0 });
+  mouse('click', $(s.root, '.pf-header'));
+  assert.equal(s.picker.selectionCount, 1);
+  assert.deepEqual(s.picker.wrapSelectedInQuote(), { quotes: 0, blocks: 0 });
+  assert.equal(s.picker.selectionCount, 1, 'still selected');
+  assert.deepEqual(s.state.changes, []);
+  s.picker.destroy();
+});
+
+test('picker: Shift-click works as a select tool even while the delete tool is active', () => {
+  const s = pickerStage('<p id="p1">1</p><p id="p2">2</p>');
+  mouse('click', $(s.root, '#p1'), { shiftKey: true });
+  assert.equal(s.picker.selectionCount, 1);
+  assert.ok($(s.root, '#p1'));
+  s.picker.destroy();
+});
+
+test('picker: Escape clears the selection', () => {
+  const s = pickerStage('<p id="p1">1</p>', 'select');
+  mouse('click', $(s.root, '#p1'));
+  key('Escape');
+  assert.equal(s.picker.selectionCount, 0);
+  assert.ok(!$(s.root, '#p1').classList.contains('pf-sel'));
+  s.picker.destroy();
+});
+
+test('picker: ArrowUp widens the target, ArrowDown narrows it again', () => {
+  const s = pickerStage(ARTICLE);
+  mouse('mousemove', $(s.root, '#deep'));
+  assert.ok($(s.root, '#deep').classList.contains('pf-h-delete'));
+  key('ArrowUp');
+  assert.ok($(s.root, '#inner').classList.contains('pf-h-delete'));
+  key('ArrowUp');
+  key('ArrowUp');
+  assert.ok($(s.root, '#wrap').classList.contains('pf-h-delete'), 'stops below the root');
+  mouse('click', $(s.root, '#deep'));
+  assert.equal($(s.root, '#wrap'), null);
+  s.picker.destroy();
+});
+
+test('picker: span and break tools toggle marks', () => {
+  const s = pickerStage('<table id="t"><tr><td>x</td></tr></table><p id="p">y</p>', 'span');
+  mouse('click', $(s.root, '#t'));
+  assert.ok($(s.root, '#t').hasAttribute('data-pf-span'));
+  s.state.mode = 'break';
+  mouse('click', $(s.root, '#p'));
+  assert.equal($(s.root, '#p').getAttribute('data-pf-break'), 'page');
+  mouse('click', $(s.root, '#p'));
+  assert.equal($(s.root, '#p').getAttribute('data-pf-break'), 'column');
+  assert.deepEqual(s.state.changes, ['span', 'break', 'break']);
+  s.picker.destroy();
+});
+
+test('picker: browse mode leaves clicks and links alone', () => {
+  const s = pickerStage('<p id="p"><a id="l" href="#x">link</a></p>', 'browse');
+  mouse('mousemove', $(s.root, '#p'));
+  assert.equal(s.root.querySelectorAll('.pf-h-delete').length, 0);
+  const e = mouse('click', $(s.root, '#l'));
+  assert.equal(e.defaultPrevented, false);
+  assert.ok($(s.root, '#p'));
+  s.picker.destroy();
+});
+
+test('picker: in edit modes a click on a link does not navigate and deletes the block', () => {
+  const s = pickerStage('<p id="p"><a id="l" href="#x">link</a></p><p>other</p>');
+  const e = mouse('click', $(s.root, '#l'));
+  assert.equal(e.defaultPrevented, true);
+  assert.equal($(s.root, '#p'), null);
+  s.picker.destroy();
+});
+
+test('picker: typing in a text field never triggers Delete', () => {
+  const s = pickerStage('<p id="p">x</p>', 'select');
+  mouse('click', $(s.root, '#p'));
+  const input = document.createElement('input');
+  document.body.append(input);
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+  assert.ok($(s.root, '#p'));
+  input.remove();
+  s.picker.destroy();
+});
+
+// ---------------------------------------------------------------- cursor
+const toolOf = (s) => s.shadow.querySelector('#pf-page').getAttribute('data-pf-tool');
+
+test('picker cursor: delete, section and to-end show the trash can; other tools do not', () => {
+  const s = pickerStage(ARTICLE);
+  const expected = { delete: 'delete', section: 'delete', toend: 'delete', select: 'select', span: 'mark', break: 'mark', browse: null };
+  for (const [mode, tool] of Object.entries(expected)) {
+    s.state.mode = mode;
+    s.picker.reset();
+    assert.equal(toolOf(s), tool, mode);
+  }
+  s.picker.destroy();
+});
+
+test('picker cursor: holding Alt or Ctrl on another tool switches to the trash can, releasing goes back', () => {
+  const s = pickerStage(ARTICLE, 'span');
+  mouse('mousemove', $(s.root, '#a1'));
+  assert.equal(toolOf(s), 'mark');
+  key('Alt', { altKey: true });
+  assert.equal(toolOf(s), 'delete');
+  keyUp('Alt', { altKey: false });
+  assert.equal(toolOf(s), 'mark');
+  key('Control', { ctrlKey: true });
+  assert.equal(toolOf(s), 'delete');
+  keyUp('Control', { ctrlKey: false });
+  key('Shift', { shiftKey: true });
+  assert.equal(toolOf(s), 'select');
+  keyUp('Shift', { shiftKey: false });
+  s.picker.destroy();
+});
+
+test('picker cursor: the real stylesheet gives a loadable trash cursor, even over links', async () => {
+  const s = pickerStage('<p id="p">text <a id="l" href="#">link</a></p>');
+  const style = document.createElement('style');
+  style.textContent = EDITOR_CSS;
+  s.shadow.prepend(style);
+  s.picker.reset();
+  for (const sel of ['#p', '#l']) {
+    const cursor = getComputedStyle($(s.root, sel)).cursor;
+    assert.ok(cursor.includes('data:image/svg+xml'), `${sel}: ${cursor}`);
+  }
+  const url = getComputedStyle($(s.root, '#l')).cursor.match(/url\("([^"]+)"\)/)[1];
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  assert.ok(img.naturalWidth === 32 && img.naturalHeight === 32, 'the cursor image decodes at 32x32');
+  s.state.mode = 'select';
+  s.picker.reset();
+  assert.equal(getComputedStyle($(s.root, '#l')).cursor, 'pointer');
+  s.state.mode = 'browse';
+  s.picker.reset();
+  assert.ok(!getComputedStyle($(s.root, '#p')).cursor.includes('data:'), 'browse mode keeps the normal cursor');
+  s.picker.destroy();
+});
+
+// ---------------------------------------------------------------- spacing above the first block
+function styledStage(html, settings = {}) {
+  const s = stage(html);
+  const style = document.createElement('style');
+  style.textContent = buildCss(settings).contentCss;
+  s.shadow.prepend(style);
+  return s;
+}
+const marginTop = (el) => parseFloat(getComputedStyle(el).marginTop);
+
+test('spacing: the first block after the title block has no top margin, later headings keep theirs', () => {
+  const s = styledStage(ARTICLE.replace('<p id="intro">Intro paragraph</p>', '<h1 id="h">Heading</h1>'));
+  assert.equal(marginTop($(s.root, '#h')), 0, 'h1 under the header');
+  assert.ok(marginTop($(s.root, '#a')) > 10, 'h2 further down keeps its space');
+});
+
+test('spacing: still true when the article arrives inside wrapper divs, and without a title block', () => {
+  const wrapped = styledStage('<header class="pf-header"><h1 class="pf-title">T</h1></header><div><div><h1 id="h">H</h1><p>x</p></div></div>');
+  assert.equal(marginTop($(wrapped.root, '#h')), 0, 'wrapped under the header');
+  const bare = styledStage('<div><h2 id="h">H</h2><p>x</p><h2 id="h2">H2</h2></div>');
+  assert.equal(marginTop($(bare.root, '#h')), 0, 'wrapped, no header');
+  assert.ok(marginTop($(bare.root, '#h2')) > 10, 'second heading keeps its space');
+});
+
+test('spacing: deleting the first block moves the zero margin to the new first block', () => {
+  const s = styledStage('<h2 id="a">A</h2><p>x</p><h2 id="b">B</h2><p>y</p>');
+  assert.ok(marginTop($(s.root, '#b')) > 10);
+  ops.removeElements(s.root, [$(s.root, '#a'), $(s.root, '#a').nextElementSibling]);
+  assert.equal(marginTop($(s.root, '#b')), 0);
+});
+
+test('spacing: an explicit margin-top in Element styles still wins', () => {
+  const s = styledStage('<header class="pf-header"><h1 class="pf-title">T</h1></header><h1 id="h">H</h1>', {
+    elements: { h1: { extra: 'margin-top: 30px' } },
+  });
+  assert.equal(marginTop($(s.root, '#h')), 30);
+});
+
+await run();
+</script>

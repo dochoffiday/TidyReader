@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Time only</title></head>
+<body>
+<header><a href="/">Site</a> <time datetime="2020-02-02">Feb 2, 2020</time></header>
+<main>
+<article>
+  <h1>A page with only a time element</h1>
+  <p class="meta">Posted <time datetime="2026-03-09">March 9</time></p>
+  <p>This page has no meta tags and no JSON-LD at all, only a visible time element inside the article. The extractor should use that one, and not the older time element sitting in the site header above it.</p>
+  <p>Further text keeps this long enough for the reader-view extraction to treat it as a real article rather than a stub, which needs a couple of hundred characters of ordinary prose to be safe.</p>
+  <p>One more paragraph of plain filler so there is no doubt about it: sentences, commas, and a full stop, all of them in an ordinary arrangement that a reader would not look at twice.</p>
+</article>
+</main>
+</body>
+</html>

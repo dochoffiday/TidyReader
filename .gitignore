@@ -1,0 +1,18 @@
+# Build output (npm run build recreates it)
+dist/
+web-ext-artifacts/
+
+# Dependencies
+node_modules/
+
+# Python, for the optional Selenium end-to-end test (tests/firefox/e2e.py)
+.venv/
+venv/
+venv-*/
+__pycache__/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

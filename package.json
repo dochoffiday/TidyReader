@@ -1,0 +1,14 @@
+{
+  "name": "tidyreader",
+  "version": "0.1.1",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "TidyReader: a Firefox extension for cleaning up, styling and printing web pages.",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "dev": "node tests/dev-server.mjs",
+    "lint": "npx --yes web-ext lint --source-dir . --ignore-files \"tests/**\" \"node_modules/**\" \"package*.json\" \"README.md\"",
+    "build": "npx --yes web-ext build --source-dir . --artifacts-dir dist --overwrite-dest --ignore-files \"tests/**\" \"node_modules/**\" \"dist/**\" \"package*.json\""
+  }
+}

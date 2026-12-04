@@ -1,0 +1,246 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>extract tests</title>
+<pre id="out">running…</pre>
+<div style="position:absolute;left:0;top:0;width:1000px;height:800px;overflow:hidden;z-index:-1"><iframe id="f" style="width:1000px;height:800px;border:0"></iframe></div>
+<script src="../../vendor/purify.min.js"></script>
+<script type="module">
+import { assert, createRunner } from './runner.js';
+import { PURIFY_CONFIG } from '../../lib/content.js';
+
+const { test, run } = createRunner();
+const frame = document.getElementById('f');
+
+async function load(fixture) {
+  await new Promise((resolve, reject) => {
+    frame.onload = resolve;
+    frame.onerror = reject;
+    frame.src = `/tests/fixtures/${fixture}.html`;
+  });
+  const d = frame.contentDocument;
+  for (const src of ['/vendor/Readability.js', '/content/extract.js']) {
+    await new Promise((resolve, reject) => {
+      const s = d.createElement('script');
+      s.src = src;
+      s.onload = resolve;
+      s.onerror = reject;
+      d.head.append(s);
+    });
+  }
+  return frame.contentWindow;
+}
+const strip = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+const jobs = {};
+
+test('article fixture: metadata comes through', async () => {
+  const w = await load('article');
+  const job = (jobs.article = w.__tidyreaderExtract());
+  assert.equal(job.title, 'The Quiet Return of the Printed Page');
+  assert.equal(job.siteName, 'Meridian Review');
+  assert.ok(/Ada Lovelace-Park/.test(job.byline), 'byline: ' + job.byline);
+  assert.ok(job.publishedTime.startsWith('2026-03-14'), 'date: ' + job.publishedTime);
+  assert.ok(job.url.endsWith('/tests/fixtures/article.html'));
+  assert.equal(job.selection, null);
+});
+
+test('article fixture: Readability keeps the story and drops the furniture', () => {
+  const { article } = jobs.article;
+  assert.ok(article, 'article variant exists');
+  const t = strip(article);
+  for (const keep of ['Why now?', 'What people actually print', 'Two columns, or one?', 'How to print well', 'column-count: 2']) assert.ok(t.includes(keep), keep);
+  // (An ad that sits inside the article body, like "Try Meridian Premium", is left alone by Readability:
+  // that is exactly what the click-to-delete tool is for.)
+  for (const drop of ['Most read', 'Ten gadgets', 'First!', 'We use cookies', 'never see this hidden']) assert.ok(!t.includes(drop), 'should drop: ' + drop);
+  assert.ok(/<table/.test(article) && /<figure/.test(article) && /<blockquote/.test(article) && /<pre/.test(article));
+  assert.ok(/<h2/.test(article) && /<h3/.test(article));
+});
+
+test('article fixture: whole-page variant keeps comments and sidebar but drops hidden, fixed and form junk', () => {
+  const { page } = jobs.article;
+  const t = strip(page);
+  assert.ok(t.includes('First!') && t.includes('Most read'), 'comments + sidebar kept');
+  assert.ok(!t.includes('never see this hidden'), 'display:none dropped');
+  assert.ok(!t.includes('We use cookies'), 'position:fixed banner dropped');
+  assert.ok(!/<button|<style|<script|<input/.test(page));
+  assert.ok(!/ class=|style=/.test(page), 'no classes or inline styles leak through');
+  assert.ok(/<img[^>]+src="data:image\/svg\+xml/.test(page), 'images keep their source');
+});
+
+test('article fixture: links are absolute', () => {
+  const m = /<a href="([^"]+)"[^>]*>Home<\/a>/.exec(jobs.article.page);
+  assert.ok(m && m[1].startsWith('http://') && m[1].endsWith('/'), m && m[1]);
+});
+
+test('app fixture: not an article, so the whole-page variant carries the table', async () => {
+  const w = await load('app');
+  const job = (jobs.app = w.__tidyreaderExtract());
+  const t = strip(job.page);
+  assert.ok(t.includes('Northwind') && t.includes('$1,240.00') && t.includes('Open orders'));
+  assert.ok(!t.includes('Session expiring'), 'role=dialog dropped');
+  assert.ok(!/<button|<input/.test(job.page));
+  assert.ok(/<table/.test(job.page));
+});
+
+test('selection is extracted when the user has one', async () => {
+  const w = await load('article');
+  const d = w.document;
+  const range = d.createRange();
+  const intro = d.querySelectorAll('article p')[1]; // [0] is the byline
+  range.selectNodeContents(intro);
+  w.getSelection().removeAllRanges();
+  w.getSelection().addRange(range);
+  const job = w.__tidyreaderExtract();
+  assert.ok(job.selection, 'a selection was captured');
+  assert.ok(strip(job.selection).includes('For two decades'));
+  assert.ok(!strip(job.selection).includes('Why now?'));
+});
+
+test('sanitiser config removes scripts, handlers, frames, forms, styles, classes, ids and javascript: links', () => {
+  const dirty = '<div id="x" class="y" style="background:url(http://evil)" onclick="evil()"><script>evil()<\/script>' +
+    '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" onerror="evil()" srcset="a 1x">' +
+    '<a href="javascript:evil()">bad</a><a href="https://ok.test/">ok</a><iframe src="https://evil.test"></iframe>' +
+    '<form action="https://evil.test"><input name="q"><button>go</button></form><svg onload="evil()"></svg>' +
+    '<style>p{background:url(http://evil)}</style><p>kept <b>text</b></p></div>';
+  const clean = window.DOMPurify.sanitize(dirty, PURIFY_CONFIG);
+  assert.ok(!/script|onclick|onerror|onload|iframe|<form|<input|<button|<svg|<style|javascript:|class=|style=|id=|srcset|evil/i.test(clean), clean);
+  assert.ok(/<a href="https:\/\/ok.test\/">ok<\/a>/.test(clean));
+  assert.ok(/<p>kept <b>text<\/b><\/p>/.test(clean));
+  assert.ok(/<img src="data:image\/gif/.test(clean));
+});
+
+test('newsletter fixture: the date and site metadata survive when they live in a <script> inside <body>', async () => {
+  const w = await load('newsletter');
+  const job = w.__tidyreaderExtract();
+  assert.ok(job.article, 'article variant exists');
+  assert.ok(job.publishedTime.startsWith('2026-10-13'), 'date: ' + JSON.stringify(job.publishedTime));
+  assert.ok(!Number.isNaN(new Date(job.publishedTime).getTime()), 'the date parses');
+  assert.equal(job.byline, 'Pat Example');
+});
+
+test('newsletter fixture: headings survive even when their class says "header" (Substack: header-anchor-post)', async () => {
+  const w = await load('newsletter');
+  const { article } = w.__tidyreaderExtract();
+  assert.equal((article.match(/<h3/g) || []).length, 2, 'both h3 headings kept');
+  assert.equal((article.match(/<h2/g) || []).length, 1, 'the h2 is kept');
+  for (const word of ['Adam', 'Begin', 'Coda']) assert.ok(article.includes('>' + word + '<'), word);
+});
+
+test('newsletter fixture: the subtitle is found even though Readability drops the post-header block', async () => {
+  const w = await load('newsletter');
+  const job = w.__tidyreaderExtract();
+  assert.equal(job.subtitle, 'an abecedarian verse for learners');
+  assert.ok(!job.article.includes('abecedarian'), 'it is not also left in the article body');
+});
+
+test('subtitle: skipped when the article body already contains it, and when the page has none', async () => {
+  const w = await load('newsletter');
+  w.document.querySelector('.subtitle').remove();
+  const standfirst = w.document.createElement('p');
+  standfirst.className = 'standfirst';
+  standfirst.textContent = 'A person is, in law, not always a human being.';
+  w.document.querySelector('article').prepend(standfirst);
+  assert.equal(w.__tidyreaderExtract().subtitle, '', 'already in the body, so not repeated');
+  const plain = await load('time-only');
+  assert.equal(plain.__tidyreaderExtract().subtitle, '', 'no subtitle on the page');
+  const art = await load('article');
+  assert.equal(art.__tidyreaderExtract().subtitle, '', 'article fixture has none either');
+});
+
+test('newsletter fixture: favicon prefers a sharp 32px icon, as an absolute http(s) URL', async () => {
+  const w = await load('newsletter');
+  const { favicon } = w.__tidyreaderExtract();
+  assert.ok(/^http:\/\/localhost:\d+\/icons\/favicon\.ico$/.test(favicon), 'favicon: ' + favicon);
+});
+
+// ---------------------------------------------------------------- footnotes (Substack markup)
+const parse = (html) => new DOMParser().parseFromString(html, 'text/html');
+const NOTES = [
+  [1, 'Word gap chart'], // image only (alt text)
+  [2, 'How Do Kids Learn to Read?'],
+  [3, 'What is the best age to learn to read?'],
+  [4, 'accuracy is not an essential goal of reading'],
+  [5, 'Peter Gray'],
+];
+
+/** The block (<p>, or the <li>/<div> it sits in) that holds footnote number `n` at the end of the page. */
+function noteBlock(doc, n) {
+  const sup = [...doc.querySelectorAll('sup')].filter((s) => s.textContent.trim() === String(n)).pop();
+  return sup && (sup.closest('p') || sup.parentElement);
+}
+
+for (const which of ['article', 'page']) {
+  test(`footnotes fixture (${which}): every footnote survives, none is dropped for being mostly a link or an image`, async () => {
+    const w = await load('footnotes');
+    const job = w.__tidyreaderExtract();
+    const doc = parse(job[which]);
+    const text = doc.body.textContent + [...doc.querySelectorAll('img')].map((i) => i.alt).join(' ');
+    for (const [n, needle] of NOTES) assert.ok(text.includes(needle), `${which}: footnote ${n} missing ("${needle}")`);
+    assert.ok(text.includes('A second paragraph inside the fifth note'), 'a note with two paragraphs keeps both');
+  });
+
+  test(`footnotes fixture (${which}): the number is on the same line as its note, not in a paragraph of its own`, async () => {
+    const w = await load('footnotes');
+    const job = w.__tidyreaderExtract();
+    const doc = parse(job[which]);
+    for (const [n, needle] of NOTES.slice(1)) {
+      const block = noteBlock(doc, n);
+      assert.ok(block, `${which}: footnote ${n} has a number`);
+      assert.ok(block.textContent.includes(needle), `${which}: number ${n} shares its block with "${needle}", but the block is: ${block.outerHTML}`);
+    }
+    assert.ok(!doc.querySelector('a[href^="#footnote"]'), 'no dead #footnote links left behind');
+  });
+
+  test(`footnotes fixture (${which}): numbers in the text become superscripts, and notes follow the body`, async () => {
+    const w = await load('footnotes');
+    const job = w.__tidyreaderExtract();
+    const doc = parse(job[which]);
+    const body = [...doc.querySelectorAll('p')].find((p) => p.textContent.includes('millions more words'));
+    assert.ok(body.querySelector('sup') && body.querySelector('sup').textContent === '1', 'the reference is a <sup>');
+    assert.ok(!body.querySelector('a[href^="#"]'), 'and it is not a link to an anchor that no longer exists');
+    const html = job[which];
+    assert.ok(html.indexOf('Final paragraph of the body text') < html.indexOf('How Do Kids Learn to Read?'), 'notes come after the text');
+    const order = [1, 2, 3, 4, 5].map((n) => [...doc.body.querySelectorAll('sup')].filter((s) => s.textContent.trim() === String(n)).pop());
+    for (let i = 1; i < order.length; i++) assert.ok(order[i - 1].compareDocumentPosition(order[i]) & 4, 'notes are in numeric order');
+  });
+}
+
+test('footnotes fixture: notes and references keep their DPUB roles through DOMPurify (the Markdown export relies on them)', async () => {
+  const w = await load('footnotes');
+  const job = w.__tidyreaderExtract();
+  for (const which of ['article', 'page']) {
+    const doc = parse(window.DOMPurify.sanitize(job[which], PURIFY_CONFIG));
+    assert.equal(doc.querySelectorAll('[role="doc-footnote"]').length, 5, which + ': five notes');
+    assert.equal(doc.querySelectorAll('sup[role="doc-noteref"]').length, 5, which + ': five references');
+    assert.ok(![...doc.querySelectorAll('[role="doc-footnote"] sup')].some((s) => s.getAttribute('role')), 'the number inside a note is not a reference');
+  }
+});
+
+test('footnotes fixture (article): the notes are set off from the text and their links are absolute', async () => {
+  const w = await load('footnotes');
+  const job = w.__tidyreaderExtract();
+  const doc = parse(job.article);
+  assert.ok(doc.querySelector('hr'), 'a rule separates the notes from the text');
+  const link = [...doc.querySelectorAll('a')].find((a) => a.textContent.includes('best age'));
+  assert.ok(link && /^http:\/\/[^/]+\/archive\/the-best-age-to-learn$/.test(link.getAttribute('href')), link && link.getAttribute('href'));
+});
+
+test('time-only fixture: the post date comes from the <time> inside the article, not the site header', async () => {
+  const w = await load('time-only');
+  const job = w.__tidyreaderExtract();
+  assert.equal(job.publishedTime, '2026-03-09');
+  assert.ok(/\/favicon\.ico$/.test(job.favicon), 'falls back to /favicon.ico: ' + job.favicon);
+});
+
+test('article fixture still reports its own date and a favicon fallback', async () => {
+  const w = await load('article');
+  const job = w.__tidyreaderExtract();
+  assert.ok(job.publishedTime.startsWith('2026-03-14'), job.publishedTime);
+  assert.ok(typeof job.favicon === 'string' && job.favicon.startsWith('http'), 'favicon: ' + job.favicon);
+});
+
+await run();
+
+
+// Leave jobs behind so the viewer can be opened on real extraction output (see tests/harness/index.html).
+for (const [id, job] of Object.entries(jobs)) localStorage.setItem('shim.session.job:' + id, JSON.stringify({ ...job, preferred: 'auto' }));
+</script>

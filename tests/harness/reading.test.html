@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>reading tests</title>
+<pre id="out">running…</pre>
+<div id="sandbox"></div>
+<script type="module">
+import { assert, createRunner } from './runner.js';
+import { readingBlocks } from '../../lib/reading.js';
+
+const { test, run } = createRunner();
+
+function stage(html) {
+  const host = document.createElement('div');
+  document.getElementById('sandbox').append(host);
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.innerHTML = `<article id="pf-content">${html}</article>`;
+  return shadow.querySelector('#pf-content');
+}
+
+test('paragraphs, headings and list items each become one block, in order', () => {
+  const root = stage('<h2>Why  now?</h2><p>First <b>bold</b>\n and <a href="#">linked</a> text.</p><ul><li>one</li><li>two<ul><li>two.a</li></ul></li></ul><p>Last</p>');
+  assert.deepEqual(readingBlocks(root), ['Why now?', 'First bold and linked text.', 'one', 'two', 'two.a', 'Last']);
+});
+
+test('the title block, footnotes and footnote numbers are not read; the title can be added first', () => {
+  const html =
+    '<header class="pf-header"><h1 class="pf-title">Hidden title</h1><div class="pf-meta">By me</div></header>' +
+    '<p>Claim.<sup role="doc-noteref">1</sup> More.</p><p>Squared x<sup>2</sup>.</p>' +
+    '<hr><div role="doc-footnote"><p><sup>1</sup> The note.</p></div>';
+  const root = stage(html);
+  assert.deepEqual(readingBlocks(root), ['Claim. More.', 'Squared x2.']);
+  assert.deepEqual(readingBlocks(root, { title: '  The Title ' }), ['The Title', 'Claim. More.', 'Squared x2.']);
+  assert.deepEqual(readingBlocks(root, { title: '' }), ['Claim. More.', 'Squared x2.']);
+});
+
+test('loose text in wrappers, line breaks, table cells, quotes and captions are read; images and scripts are not', () => {
+  const root = stage(
+    '<div><div>deep<br>break</div>loose <b>text</b><p>after</p></div>' +
+      '<blockquote><p>Quoted.</p></blockquote><table><tr><th>Name</th><td>Qty</td></tr></table>' +
+      '<figure><img src="x.png" alt="not read"><figcaption>A caption</figcaption></figure><script>var x = 1<\/script><p>   </p>',
+  );
+  assert.deepEqual(readingBlocks(root), ['deep break', 'loose text', 'after', 'Quoted.', 'Name', 'Qty', 'A caption']);
+});
+
+test('an empty article has no blocks', () => {
+  assert.deepEqual(readingBlocks(stage('')), []);
+  assert.deepEqual(readingBlocks(stage('<p> </p><hr>')), []);
+});
+
+await run();
+</script>

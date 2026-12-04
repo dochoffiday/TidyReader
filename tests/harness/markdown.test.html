@@ -1,0 +1,159 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>markdown tests</title>
+<pre id="out">running…</pre>
+<div id="sandbox"></div>
+<script src="../../vendor/purify.min.js"></script>
+<script type="module">
+import { assert, createRunner } from './runner.js';
+import { htmlToMarkdown, buildMarkdownDocument } from '../../lib/markdown.js';
+import { normalizePrefs } from '../../lib/export.js';
+import { PURIFY_CONFIG } from '../../lib/content.js';
+
+const { test, run } = createRunner();
+
+/** Content inside a shadow root, like the viewer (classes of the title block are real here). */
+function stage(html) {
+  const host = document.createElement('div');
+  document.getElementById('sandbox').append(host);
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.innerHTML = `<article id="pf-content">${html}</article>`;
+  return shadow.querySelector('#pf-content');
+}
+const md = (html, opts) => htmlToMarkdown(stage(html), opts);
+
+test('headings, paragraphs, emphasis, links and inline code', () => {
+  assert.equal(
+    md('<h2>Why now?</h2><p>Some <strong>bold</strong> and <em>italic</em> text, a <a href="https://x.test/a b(1)">link</a> and <code>code</code>.</p><h4>Deep</h4>'),
+    '## Why now?\n\nSome **bold** and *italic* text, a [link](https://x.test/a%20b%281%29) and `code`.\n\n#### Deep',
+  );
+});
+
+test('emphasis keeps its spaces outside the markers, and empty emphasis disappears', () => {
+  assert.equal(md('<p>a<b> bold </b>b <em></em><i> </i>c <b>one</b><b>two</b></p>'), 'a **bold** b c **one****two**');
+  assert.equal(md('<p><strong> </strong>x</p>'), 'x');
+});
+
+test('whitespace in the source is collapsed, hard breaks and rules are kept', () => {
+  assert.equal(md('<p>one\n\n   two <br> three<br><br>four</p><hr><p>after</p>'), 'one two  \nthree  \nfour\n\n---\n\nafter');
+});
+
+test('characters that mean something in Markdown are escaped, snake_case is not', () => {
+  assert.equal(md('<p>2 * 3 = 6, [not a link], `tick`, snake_case and _lead_ and a<b>b</p>'), '2 \\* 3 = 6, \\[not a link\\], \\`tick\\`, snake_case and \\_lead\\_ and a**b**');
+  assert.equal(md('<p>1. not a list</p><p># not a heading</p><p>&gt; not a quote</p><p>- not a bullet</p><p>---</p><p>5) nor this</p>'), '1\\. not a list\n\n\\# not a heading\n\n\\> not a quote\n\n\\- not a bullet\n\n\\---\n\n5\\) nor this');
+  assert.equal(md('<p>a &lt;b&gt; and 1 &lt; 2 and ~~x~~</p>'), 'a \\<b> and 1 < 2 and \\~\\~x\\~\\~');
+});
+
+test('lists: nested, ordered with a start, text before a nested list stays tight, items with several paragraphs', () => {
+  assert.equal(
+    md('<ul><li>one<ul><li>one.a</li><li>one.b</li></ul></li><li>two</li></ul><ol start="3"><li>x</li><li>y</li></ol>'),
+    '- one\n  - one.a\n  - one.b\n- two\n\n3. x\n4. y',
+  );
+  assert.equal(md('<ul><li><p>First para</p><p>Second para</p></li><li>next</li></ul>'), '- First para\n\n  Second para\n- next');
+  assert.equal(md('<ol><li>a<ol><li>b</li></ol></li></ol>'), '1. a\n   1. b');
+  assert.equal(md('<ul><li></li><li>kept</li></ul>'), '- kept', 'empty items are dropped');
+});
+
+test('block quotes, including paragraphs, nested quotes and lists inside', () => {
+  assert.equal(md('<blockquote><p>One</p><p>Two</p></blockquote>'), '> One\n>\n> Two');
+  assert.equal(md('<blockquote><p>Outer</p><blockquote><p>Inner</p></blockquote></blockquote>'), '> Outer\n>\n> > Inner');
+  assert.equal(md('<blockquote><ul><li>a</li><li>b</li></ul></blockquote>'), '> - a\n> - b');
+});
+
+test('code blocks keep their text and use a fence longer than any run of backticks inside', () => {
+  assert.equal(md('<pre><code>a = 1\n\n\nb = `2`</code></pre>'), '```\na = 1\n\n\nb = `2`\n```');
+  assert.equal(md('<pre>has ``` inside</pre>'), '````\nhas ``` inside\n````');
+  assert.equal(md('<p><code>a`b</code> and <code>`x`</code></p>'), '``a`b`` and `` `x` ``');
+});
+
+test('tables become GFM tables: header row, padded rows, pipes and line breaks in cells', () => {
+  assert.equal(
+    md('<table><thead><tr><th>Name</th><th>Qty</th></tr></thead><tbody><tr><td>a|b</td><td>1</td></tr><tr><td>c</td></tr><tr><td><p>x</p><p>y</p></td><td>l1<br>l2</td></tr></tbody></table>'),
+    '| Name | Qty |\n| --- | --- |\n| a\\|b | 1 |\n| c |  |\n| x<br>y | l1<br>l2 |',
+  );
+  assert.equal(md('<table></table>'), '');
+});
+
+test('images and figures: alt text, caption in italics, the images switch, long data: images dropped', () => {
+  const html = '<figure><img src="https://x.test/p q.png" alt="A [chart]"><figcaption>Source: <b>OECD</b></figcaption></figure><p>Inline <img src="https://x.test/i.png" alt=""> image</p>';
+  assert.equal(md(html), '![A chart](https://x.test/p%20q.png)\n\n*Source: **OECD***\n\nInline ![](https://x.test/i.png) image');
+  assert.equal(md(html, { images: false }), '*Source: **OECD***\n\nInline image');
+  assert.equal(md('<p><img src="data:image/png;base64,' + 'A'.repeat(2000) + '"></p>'), '');
+  assert.ok(md('<p><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="dot"></p>').startsWith('![dot](data:image/gif'));
+});
+
+test('links: anchors to nowhere keep their text, javascript: is dropped, empty links vanish', () => {
+  assert.equal(md('<p><a href="#footnote-1">see</a> <a href="javascript:alert(1)">bad</a> <a href="https://x.test"></a>end</p>'), 'see bad end');
+});
+
+test('wrappers and loose text: divs and sections recurse, bare text and inline runs become paragraphs', () => {
+  assert.equal(md('<div><div><p>deep</p></div>loose <b>text</b><p>after</p></div>'), 'deep\n\nloose **text**\n\nafter');
+  assert.equal(md('<a href="https://x.test"><div><p>card</p></div></a>'), 'card', 'a link around blocks cannot be a Markdown link');
+});
+
+test('definition lists and details: terms and summaries in bold', () => {
+  assert.equal(md('<dl><dt>Term</dt><dd>Meaning</dd></dl><details><summary>More</summary><p>Hidden text</p></details>'), '**Term**\n\nMeaning\n\n**More**\n\nHidden text');
+});
+
+test('the title block (.pf-header) is never part of the body', () => {
+  assert.equal(md('<header class="pf-header"><h1 class="pf-title">Title</h1><div class="pf-meta">By me</div></header><p>Body</p>'), 'Body');
+});
+
+test('footnotes: references become [^n], notes become definitions at the end, the number is not repeated', () => {
+  const html =
+    '<p>Claim.<sup role="doc-noteref">1</sup> More.<sup role="doc-noteref">2</sup> Maths: x<sup>2</sup>. Orphan.<sup role="doc-noteref">9</sup></p>' +
+    '<hr>' +
+    '<div role="doc-footnote"><p><sup>1</sup> See <a href="https://x.test/n">the note</a>.</p></div>' +
+    '<div role="doc-footnote"><p><sup>2</sup> Two paragraphs.</p><p>Second one.</p></div>';
+  assert.equal(
+    md(html),
+    'Claim.[^1] More.[^2] Maths: x<sup>2</sup>. Orphan.<sup>9</sup>\n\n---\n\n[^1]: See [the note](https://x.test/n).\n\n[^2]: Two paragraphs.\n\n    Second one.',
+  );
+  assert.equal(md('<p>No notes<sup>3</sup></p>'), 'No notes<sup>3</sup>');
+  const imageFirst = '<p>A<sup role="doc-noteref">1</sup></p><div role="doc-footnote"><p><sup>1</sup></p><figure><img src="https://x.test/c.png" alt="chart"></figure></div>';
+  assert.equal(md(imageFirst), 'A[^1]\n\n[^1]: ![chart](https://x.test/c.png)');
+});
+
+test('buildMarkdownDocument: properties, title, subtitle, body; each part can be switched off', () => {
+  const root = stage('<header class="pf-header"><h1 class="pf-title">Hidden</h1></header><p>Body *text*.</p>');
+  const job = { title: 'My *Title*: part [1]', subtitle: 'a sub', url: 'https://x.test/p', byline: 'Pat', siteName: 'Site', publishedTime: '2026-10-13' };
+  const now = new Date(2026, 11, 4);
+  const full = buildMarkdownDocument(job, root, normalizePrefs({}), now);
+  assert.equal(
+    full,
+    [
+      '---',
+      'title: "My *Title*: part [1]"',
+      'source: "https://x.test/p"',
+      'author: "Pat"',
+      'site: "Site"',
+      'description: "a sub"',
+      'published: 2026-10-13',
+      'created: 2026-12-04',
+      'tags:',
+      '  - clippings',
+      '---',
+      '',
+      '# My \\*Title\\*: part \\[1\\]',
+      '',
+      '*a sub*',
+      '',
+      'Body \\*text\\*.',
+      '',
+    ].join('\n'),
+  );
+  const bare = buildMarkdownDocument(job, root, normalizePrefs({ markdown: { properties: false, titleHeading: false } }), now);
+  assert.equal(bare, '*a sub*\n\nBody \\*text\\*.\n');
+  assert.equal(buildMarkdownDocument({ title: 'T' }, stage(''), normalizePrefs({ markdown: { properties: false } }), now), '# T\n');
+});
+
+test('end to end with real sanitised HTML: DOMPurify output converts cleanly', () => {
+  const dirty =
+    '<div class="x" onclick="evil()"><h2 id="a">Heading</h2><p style="color:red">Text <a href="javascript:alert(1)">bad</a> <a href="https://x.test/ok">ok</a><script>alert(1)<\/script></p>' +
+    '<p>Ref<sup role="doc-noteref">1</sup></p><div role="doc-footnote"><p><sup>1</sup> Note</p></div></div>';
+  const clean = window.DOMPurify.sanitize(dirty, PURIFY_CONFIG);
+  assert.equal(md(clean), '## Heading\n\nText bad [ok](https://x.test/ok)\n\nRef[^1]\n\n[^1]: Note');
+});
+
+await run();
+</script>

@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TidyReader</title>
+  <link rel="icon" href="../icons/icon.svg">
+  <link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <img class="logo" src="../icons/icon.svg" alt="" width="22" height="22">
+      <strong class="brand">TidyReader</strong>
+      <span id="doc-title" class="doc-title"></span>
+      <span class="spacer"></span>
+      <label class="inline">Source
+        <select id="source" aria-label="Content source"></select>
+      </label>
+      <button id="undo" type="button" title="Undo (Ctrl+Z)">Undo</button>
+      <button id="redo" type="button" title="Redo (Ctrl+Shift+Z)">Redo</button>
+      <button id="restore" type="button" title="Throw away all deletions and start again from the extracted page">Restore all</button>
+      <span class="split" id="print-split">
+        <button id="print" type="button" class="primary" title="Print, or choose “Save to PDF” as the destination (Ctrl+P)">Print / Save as PDF</button>
+        <button id="more" type="button" class="primary caret" aria-label="More: save as Markdown, RSVP reader" title="More: save as Markdown, or read it one word at a time"><svg class="chev" width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </span>
+      <button id="toggle-sidebar" type="button" title="Show or hide the settings panel" aria-pressed="true">Settings</button>
+    </header>
+
+    <div id="toolbar" role="toolbar" aria-label="Editing tools">
+      <div id="modes" role="radiogroup" aria-label="Tool">
+        <div class="group" id="delete-split">
+          <button type="button" role="radio" id="delete-main" data-mode="delete">Delete</button>
+          <button type="button" id="delete-more" class="caret" aria-label="Choose what Delete removes" title="Choose what Delete removes: one element, a whole section, or everything from a point to the end"><svg class="chev" width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+        <div class="group">
+          <button type="button" role="radio" data-mode="select">Select</button>
+          <button type="button" role="radio" data-mode="span">Span</button>
+          <button type="button" role="radio" data-mode="break">Break</button>
+          <button type="button" role="radio" data-mode="browse">Browse</button>
+        </div>
+      </div>
+      <div id="selbar" role="group" aria-label="Selection">
+        <span id="selcount" aria-live="polite">Nothing selected</span>
+        <span class="menu-host"><button type="button" id="sel-actions" class="primary" title="Do something with the selected blocks: delete them or wrap them in a quote" disabled>Actions <svg class="chev" width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span>
+        <button type="button" id="sel-clear" title="Clear the selection (Esc)" disabled>Clear</button>
+      </div>
+      <select id="quick-remove" aria-label="Remove all of one kind"></select>
+      <form id="selector-form" autocomplete="off">
+        <input id="selector" type="text" placeholder="Remove by CSS selector, e.g. .ad, aside" aria-label="CSS selector to remove" spellcheck="false">
+        <button type="submit">Remove</button>
+      </form>
+    </div>
+
+    <div id="status" aria-live="polite">
+      <span id="hint"></span>
+      <span id="hover-info"></span>
+    </div>
+
+    <main id="stage"><div id="host"></div></main>
+
+    <aside id="sidebar" aria-label="Settings">
+      <section class="panel" id="preset-panel">
+        <h2>Preset</h2>
+        <div class="row"><select id="preset-select" aria-label="Preset"></select></div>
+        <div class="row buttons">
+          <button id="preset-save" type="button">Save</button>
+          <button id="preset-saveas" type="button">Save as…</button>
+          <button id="preset-rename" type="button">Rename</button>
+          <button id="preset-delete" type="button">Delete</button>
+          <button id="preset-revert" type="button" title="Discard unsaved changes">Revert</button>
+        </div>
+        <div class="row name-row" id="preset-name-row" hidden>
+          <input id="preset-name" type="text" maxlength="60" placeholder="Preset name" aria-label="Preset name">
+          <button id="preset-name-ok" type="button" class="primary">OK</button>
+          <button id="preset-name-cancel" type="button">Cancel</button>
+        </div>
+        <div id="preset-state" class="muted"></div>
+        <label class="check"><input type="checkbox" id="site-rule"> <span>Use this preset on <b id="site-host"></b></span></label>
+        <div class="row buttons">
+          <button id="preset-export" type="button" title="Download all of your saved presets as a JSON file">Export…</button>
+          <button id="preset-import" type="button" title="Only import files you trust: presets can contain custom CSS">Import…</button>
+          <input type="file" id="import-file" accept="application/json,.json" hidden>
+        </div>
+        <div id="preset-message" class="msg" role="status"></div>
+      </section>
+
+      <details class="sec" data-sec="columns" open>
+        <summary>Page &amp; columns</summary>
+        <div class="body">
+          <div class="field">
+            <span class="label">Columns</span>
+            <div class="seg" data-seg="columns.count" role="group" aria-label="Number of columns">
+              <button type="button" data-value="1">1</button>
+              <button type="button" data-value="2">2</button>
+              <button type="button" data-value="3">3</button>
+              <button type="button" data-value="4">4</button>
+              <input type="number" min="1" max="8" step="1" data-bind="columns.count" aria-label="Number of columns">
+            </div>
+          </div>
+          <div class="grid">
+            <label class="field"><span class="label">Column gap</span><input type="text" data-bind="columns.gap" data-css="column-gap" placeholder="2em"></label>
+            <label class="field"><span class="label">Fill</span>
+              <select data-bind="columns.fill"><option value="balance">Balance</option><option value="auto">Fill first column</option></select>
+            </label>
+            <label class="field"><span class="label">Divider width</span><input type="text" data-bind="columns.ruleWidth" data-css="column-rule-width" placeholder="none (e.g. 1px)"></label>
+            <label class="field"><span class="label">Divider style</span>
+              <select data-bind="columns.ruleStyle"><option>solid</option><option>dashed</option><option>dotted</option><option>double</option></select>
+            </label>
+            <label class="field"><span class="label">Divider colour</span><input type="text" data-bind="columns.ruleColor" data-css="column-rule-color" data-color></label>
+            <label class="check"><input type="checkbox" data-bind="columns.headerSpan"> <span>Title spans all columns</span></label>
+          </div>
+          <div class="grid">
+            <label class="field"><span class="label">Paper</span><select data-bind="page.paper" id="paper"></select></label>
+            <label class="field"><span class="label">Orientation</span>
+              <select data-bind="page.orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
+            </label>
+            <label class="field wide"><span class="label">Margins (top right bottom left)</span><input type="text" data-bind="page.margin" data-css="padding" placeholder="0.5in 0.75in 0.5in 0.75in"></label>
+          </div>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="text" open>
+        <summary>Text defaults</summary>
+        <div class="body">
+          <label class="field wide"><span class="label">Font</span><input type="text" list="fonts" data-bind="text.fontFamily" data-css="font-family" placeholder="Georgia, serif"></label>
+          <div class="grid">
+            <label class="field"><span class="label">Size</span><input type="text" data-bind="text.fontSize" data-css="font-size" placeholder="16px"></label>
+            <label class="field"><span class="label">Line height</span><input type="text" data-bind="text.lineHeight" data-css="line-height" placeholder="1.55"></label>
+            <label class="field"><span class="label">Colour</span><input type="text" data-bind="text.color" data-css="color" data-color></label>
+            <label class="field"><span class="label">Paragraph gap</span><input type="text" data-bind="text.paragraphGap" data-css="margin-bottom" placeholder="0.8em"></label>
+            <label class="field"><span class="label">Alignment</span>
+              <select data-bind="text.align"><option value="left">Left</option><option value="justify">Justified</option><option value="right">Right</option><option value="center">Centred</option></select>
+            </label>
+            <label class="check"><input type="checkbox" data-bind="text.hyphens"> <span>Hyphenate words</span></label>
+          </div>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="elements">
+        <summary>Element styles</summary>
+        <div class="body">
+          <p class="muted">Anything left blank falls back to the defaults above.</p>
+          <div id="element-rows"></div>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="extras">
+        <summary>Header, images &amp; links</summary>
+        <div class="body">
+          <div class="subhead">Header shows</div>
+          <div class="grid">
+            <label class="check"><input type="checkbox" data-bind="header.title"> <span>Title</span></label>
+            <label class="check"><input type="checkbox" data-bind="header.subtitle"> <span>Subtitle</span></label>
+            <label class="check"><input type="checkbox" data-bind="header.favicon"> <span>Site icon</span></label>
+            <label class="check"><input type="checkbox" data-bind="header.url"> <span>Web address</span></label>
+            <label class="check"><input type="checkbox" data-bind="header.date"> <span>Date</span></label>
+            <label class="check"><input type="checkbox" data-bind="header.site"> <span>Site name</span></label>
+            <label class="check"><input type="checkbox" data-bind="header.byline"> <span>Author</span></label>
+          </div>
+          <div class="subhead">Images</div>
+          <div class="grid">
+            <label class="check"><input type="checkbox" data-bind="images.show"> <span>Show images</span></label>
+            <label class="check"><input type="checkbox" data-bind="images.grayscale"> <span>Greyscale</span></label>
+            <label class="check"><input type="checkbox" data-bind="images.avoidSplit"> <span>Keep whole across breaks</span></label>
+            <label class="field"><span class="label">Max height</span><input type="text" data-bind="images.maxHeight" data-css="max-height" placeholder="none (e.g. 3in)"></label>
+          </div>
+          <div class="subhead">Links</div>
+          <div class="grid">
+            <label class="field"><span class="label">Style</span>
+              <select data-bind="text.linkStyle"><option value="underline">Underlined</option><option value="color">Blue</option><option value="plain">Plain text</option></select>
+            </label>
+            <label class="check"><input type="checkbox" data-bind="text.showUrls"> <span>Print the address after each link</span></label>
+          </div>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="css">
+        <summary>Custom CSS</summary>
+        <div class="body">
+          <textarea id="custom-css" data-bind="customCss" spellcheck="false" rows="12" placeholder="h2 { text-transform: uppercase; }&#10;p { orphans: 3 }&#10;@page { margin: 12mm }"></textarea>
+          <details class="ref">
+            <summary>What can I target?</summary>
+            <ul>
+              <li>Write normal selectors: <code>h2</code>, <code>blockquote p</code>, <code>table td:first-child</code>. Your CSS is applied last and always beats the generated rules.</li>
+              <li><code>#pf-page</code> is the sheet (put <code>body</code>-style rules here), <code>#pf-content</code> holds the columns.</li>
+              <li><code>.pf-header</code>, <code>.pf-top</code> (title, subtitle and the rule), <code>.pf-title</code>, <code>.pf-subtitle</code>, <code>.pf-meta</code>, <code>.pf-source</code> (icon, address and date), <code>.pf-favicon</code>, <code>.pf-url</code>, <code>.pf-date</code>, <code>.pf-site</code>, <code>.pf-by</code> for the title block.</li>
+              <li><code>[data-pf-span]</code> and <code>[data-pf-break]</code> are the marks made by the Span and Break tools.</li>
+              <li>Variables: <code>--pf-font</code> <code>--pf-size</code> <code>--pf-line</code> <code>--pf-color</code> <code>--pf-gap</code> <code>--pf-columns</code> <code>--pf-column-gap</code>.</li>
+              <li><code>@page</code> rules (size, margin) are moved to the document so they work. <code>@media print</code> works as usual. Fonts must be installed on this computer.</li>
+            </ul>
+          </details>
+        </div>
+      </details>
+
+      <details class="sec" data-sec="export" id="export-sec">
+        <summary>Export &amp; reading</summary>
+        <div class="body">
+          <p class="muted">These apply everywhere and are not part of a preset.</p>
+          <div class="subhead">Save as Markdown</div>
+          <label class="field wide"><span class="label">Save to</span>
+            <select data-pref="markdown.target" id="pref-target">
+              <option value="downloads">Downloads folder</option>
+              <option value="folder">A different folder</option>
+              <option value="ask">Ask me each time</option>
+            </select>
+          </label>
+          <p class="muted help" data-when="markdown.target=downloads">Saved without asking, straight into Firefox’s Downloads folder. To move the Downloads folder itself, change it in Firefox Settings → General → Downloads.</p>
+          <p class="muted help" data-when="markdown.target=folder">Saved without asking, into a folder inside Firefox’s Downloads folder (created if it is missing). A browser extension cannot write anywhere outside Downloads.</p>
+          <p class="muted help" data-when="markdown.target=ask">Firefox shows its Save dialog each time, so you can pick any folder on this computer. It opens in the folder you used last.</p>
+          <label class="field wide" data-when="markdown.target=folder"><span class="label">Folder inside Downloads</span><input type="text" data-pref="markdown.folder" placeholder="TidyReader (e.g. Notes/Archive)" spellcheck="false"></label>
+          <label class="field wide"><span class="label">File name</span><input type="text" data-pref="markdown.fileName" placeholder="{title}" spellcheck="false"></label>
+          <p class="muted help">Placeholders: <code>{title}</code> <code>{site}</code> <code>{author}</code> <code>{date}</code>. “.md” is added for you.</p>
+          <div class="grid">
+            <label class="check wide"><input type="checkbox" data-pref="markdown.properties"> <span>Add properties (front matter) at the top</span></label>
+            <label class="field wide" data-when="markdown.properties=true"><span class="label">Tags</span><input type="text" data-pref="markdown.tags" placeholder="clippings, reading" spellcheck="false"></label>
+            <label class="check wide"><input type="checkbox" data-pref="markdown.titleHeading"> <span>Start with the title as a heading</span></label>
+            <label class="check wide"><input type="checkbox" data-pref="markdown.images"> <span>Include images (as links)</span></label>
+          </div>
+          <p class="where" id="export-where" aria-live="polite"></p>
+
+          <div class="subhead">RSVP reader</div>
+          <div class="grid">
+            <label class="field"><span class="label">Words per minute</span><input type="number" min="60" max="1500" step="25" data-pref="rsvp.wpm"></label>
+            <label class="field"><span class="label">Text size (px)</span><input type="number" min="24" max="160" step="4" data-pref="rsvp.fontSize"></label>
+            <label class="field"><span class="label">Highlight colour</span><input type="color" data-pref="rsvp.color" class="wide-color"></label>
+            <label class="check"><input type="checkbox" data-pref="rsvp.pauseOnPunctuation"> <span>Pause at commas and full stops</span></label>
+          </div>
+        </div>
+      </details>
+    </aside>
+
+    <div id="toast" role="status" hidden></div>
+
+    <div id="empty" hidden>
+      <h1 id="empty-title">Nothing to show yet</h1>
+      <p id="empty-text">Open any web page and click the TidyReader button in the toolbar (or press Alt+Shift+P).</p>
+    </div>
+  </div>
+
+  <div id="rsvp" role="dialog" aria-modal="true" aria-labelledby="rsvp-title" tabindex="-1" hidden>
+    <div class="rsvp-top">
+      <strong>RSVP reader</strong>
+      <span id="rsvp-title" class="rsvp-title"></span>
+      <span class="spacer"></span>
+      <button id="rsvp-close" type="button" title="Close the reader (Esc)">Close</button>
+    </div>
+    <div id="rsvp-stage" class="rsvp-stage" title="Click to play or pause">
+      <div id="rsvp-word" class="rsvp-word" aria-hidden="true"><span class="l"><span></span></span><span class="p"></span><span class="r"><span></span></span></div>
+    </div>
+    <div class="rsvp-controls">
+      <input type="range" id="rsvp-seek" min="0" max="0" value="0" step="1" aria-label="Position in the article">
+      <div class="rsvp-row">
+        <button id="rsvp-back" type="button" title="Back one sentence (←)">‹ Sentence</button>
+        <button id="rsvp-play" type="button" class="primary">Play</button>
+        <button id="rsvp-fwd" type="button" title="Forward one sentence (→)">Sentence ›</button>
+        <span class="spacer"></span>
+        <span class="rsvp-speed" role="group" aria-label="Speed">
+          <button id="rsvp-slower" type="button" aria-label="Slower" title="Slower (↓)">−</button>
+          <output id="rsvp-wpm" aria-live="off"></output>
+          <button id="rsvp-faster" type="button" aria-label="Faster" title="Faster (↑)">+</button>
+        </span>
+      </div>
+      <div class="rsvp-row rsvp-meta">
+        <span id="rsvp-progress"></span>
+        <span class="spacer"></span>
+        <span id="rsvp-keys">Space play / pause · ←/→ sentence · Shift+←/→ word · ↑/↓ speed · Esc close</span>
+      </div>
+    </div>
+  </div>
+
+  <datalist id="fonts"></datalist>
+
+  <script src="../vendor/purify.min.js"></script>
+  <script type="module" src="viewer.js"></script>
+</body>
+</html>

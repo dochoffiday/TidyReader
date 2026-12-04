@@ -165,6 +165,29 @@ Layout: `background.js` (button → extract → open viewer), `content/extract.j
 The article is rendered inside a shadow root so custom CSS can never break the toolbar. All generated CSS
 is wrapped in `:where()` (zero specificity), which is why your own selectors always win.
 
+## Releasing a signed build
+
+Release Firefox only keeps add-ons that Mozilla has signed. `.github/workflows/release.yml` does the signing
+(unlisted: private, not on the public store) and attaches the signed `.xpi` to a GitHub Release.
+
+One-time setup: create an API key at <https://addons.mozilla.org/developers/addon/api/key/> and save its
+*JWT issuer* and *JWT secret* as repository secrets named `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`
+(GitHub: *Settings → Secrets and variables → Actions*). Never commit them.
+
+Each release: raise `version` in `manifest.json` and `package.json` (Mozilla refuses a version it has already
+signed), commit, then
+
+```
+git tag v0.1.2
+git push origin v0.1.2
+```
+
+The workflow runs the tests and lint, checks that the tag matches both version numbers, signs, and creates the
+release. Download the `.xpi` from it and install it with *Add-ons → ⚙ → Install Add-on From File…*. Firefox does
+not update the add-on by itself (that needs an `update_url` and a public place to host an `updates.json`).
+Signing by hand works too: `npx web-ext sign --channel unlisted --source-dir . --artifacts-dir dist` with
+`WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` set. The workflow has not been run against GitHub or Mozilla yet.
+
 ## License
 
 TidyReader is released under the [MIT License](LICENSE). It bundles Mozilla Readability (Apache-2.0) and

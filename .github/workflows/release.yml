@@ -1,0 +1,74 @@
+# Signs TidyReader with Mozilla (unlisted: private, not on the public add-on store) and attaches the
+# signed .xpi to a GitHub Release. It runs when you push a tag that starts with "v", for example v0.1.2.
+#
+# One-time setup, in the repository's Settings -> Secrets and variables -> Actions:
+#   AMO_JWT_ISSUER   the "JWT issuer" (key) from https://addons.mozilla.org/developers/addon/api/key/
+#   AMO_JWT_SECRET   the "JWT secret" from the same page
+#
+# To release: raise "version" in manifest.json and package.json, commit, then
+#   git tag v0.1.2 && git push origin v0.1.2
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # to create the release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Unit tests
+        run: npm test
+
+      - name: The tag, manifest.json and package.json must all name the same version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          manifest=$(node -p "JSON.parse(require('fs').readFileSync('manifest.json', 'utf8')).version")
+          pkg=$(node -p "JSON.parse(require('fs').readFileSync('package.json', 'utf8')).version")
+          echo "tag=$tag manifest.json=$manifest package.json=$pkg"
+          if [ "$tag" != "$manifest" ] || [ "$tag" != "$pkg" ]; then
+            echo "::error::Version mismatch: raise the version in manifest.json and package.json to match the tag, then tag again."
+            exit 1
+          fi
+          echo "VERSION=$tag" >> "$GITHUB_ENV"
+
+      - name: Lint
+        run: npx --yes web-ext lint --source-dir . --ignore-files "tests/**" "node_modules/**" "package*.json" "README.md"
+
+      # web-ext reads the key and secret from WEB_EXT_API_KEY / WEB_EXT_API_SECRET, so they never appear on the command line.
+      - name: Sign with Mozilla (unlisted)
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: >
+          npx --yes web-ext sign
+          --source-dir .
+          --artifacts-dir dist
+          --channel unlisted
+          --ignore-files "tests/**" "node_modules/**" "dist/**" "package*.json"
+
+      - name: Name the signed file
+        run: |
+          ls -l dist
+          count=$(ls dist/*.xpi | wc -l)
+          if [ "$count" -ne 1 ]; then echo "::error::Expected one signed .xpi in dist/, found $count"; exit 1; fi
+          mv dist/*.xpi "dist/tidyreader-${VERSION}.xpi"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" "dist/tidyreader-${VERSION}.xpi"
+          --title "TidyReader ${VERSION}"
+          --generate-notes

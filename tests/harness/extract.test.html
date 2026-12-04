@@ -238,6 +238,33 @@ test('article fixture still reports its own date and a favicon fallback', async 
   assert.ok(typeof job.favicon === 'string' && job.favicon.startsWith('http'), 'favicon: ' + job.favicon);
 });
 
+test('srcset fixture: images that only have a srcset (React sites such as SFGate) get a plain src, in the article and the page', async () => {
+  const w = await load('srcset');
+  const job = (jobs.srcset = w.__tidyreaderExtract());
+  const srcs = (html) => [...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('img')].map((i) => [i.getAttribute('alt'), i.getAttribute('src')]);
+  for (const [name, html] of [['article', job.article], ['page', job.page]]) {
+    assert.ok(html, name + ' variant exists');
+    const found = Object.fromEntries(srcs(html));
+    for (const alt of ['Aerial view', 'Dense', 'Commas', 'Lazy', 'Placeholder', 'Plain']) assert.ok(found[alt], `${name}: "${alt}" has a src (${JSON.stringify(found)})`);
+    assert.ok(/^https?:\/\/[^/]+\/tests\/fixtures\/img\/main-/.test(found['Aerial view']), name + ': main image is an absolute URL from its srcset: ' + found['Aerial view']);
+    assert.ok(/\/img\/dense-/.test(found.Dense) && found.Dense.startsWith('http'), name + ': a relative srcset becomes absolute: ' + found.Dense);
+    assert.ok(found.Commas.startsWith('https://images.example.test/upload/w_') && /,h_\d+,c_/.test(found.Commas), name + ': commas in the URL are kept: ' + found.Commas);
+    assert.ok(found.Lazy.endsWith('/img/lazy-1440.jpg'), name + ': data-srcset picks the print-sized candidate: ' + found.Lazy);
+    assert.ok(/\/img\/ph-1200\.jpg$/.test(found.Placeholder), name + ': a 1x1 placeholder src is replaced: ' + found.Placeholder);
+    assert.ok(found.Plain.endsWith('/img/plain.jpg'), name + ': an image that has a src is left alone: ' + found.Plain);
+  }
+});
+
+test('srcset fixture: the sanitiser strips srcset, and the images keep their src', () => {
+  const clean = window.DOMPurify.sanitize(jobs.srcset.article, PURIFY_CONFIG);
+  const imgs = [...new DOMParser().parseFromString(clean, 'text/html').querySelectorAll('img')];
+  assert.ok(imgs.length >= 6, 'all images survive: ' + imgs.length);
+  for (const img of imgs) {
+    assert.ok(img.getAttribute('src'), 'src survives for ' + img.getAttribute('alt'));
+    assert.ok(!img.hasAttribute('srcset'), 'srcset is gone');
+  }
+});
+
 await run();
 
 

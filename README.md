@@ -126,6 +126,8 @@ Page content is run through DOMPurify before it is shown (no scripts, forms, fra
 - Firefox does not honour `break-after: avoid` between columns, so a heading can end up at the bottom of
   a column. Use the **Break** tool (column break) on that heading.
 - Images load from their original site; ones that need your login or block hotlinking won't show.
+- Some sites list an image only in a `srcset` (several sizes) and give it no plain address. TidyReader uses the
+  size the page itself showed, or else one about 1200 pixels wide, so it prints well without a huge download.
 - Substack footnotes are kept and shown after the text, each with its number at the start of its line, and
   the numbers in the text become superscripts (the links between the two are dropped: there is no page to
   jump around in). A note that starts with an image gets its number on a line of its own above it. Footnote
@@ -171,8 +173,10 @@ Release Firefox only keeps add-ons that Mozilla has signed. `.github/workflows/r
 (unlisted: private, not on the public store) and attaches the signed `.xpi` to a GitHub Release.
 
 One-time setup: create an API key at <https://addons.mozilla.org/developers/addon/api/key/> and save its
-*JWT issuer* and *JWT secret* as repository secrets named `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`
-(GitHub: *Settings → Secrets and variables → Actions*). Never commit them.
+*JWT issuer* and *JWT secret* as repository secrets named `WEB_EXT_API_KEY` (the issuer) and
+`WEB_EXT_API_SECRET` (the secret), the names `web-ext` itself uses
+(GitHub: *Settings → Secrets and variables → Actions → Secrets*; `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` also work).
+Never commit them. If a run says the key is zero-length, a secret is missing, empty or spelled differently.
 
 Each release: raise `version` in `manifest.json` and `package.json` (Mozilla refuses a version it has already
 signed), commit, then

@@ -1,9 +1,10 @@
 # Signs TidyReader with Mozilla (unlisted: private, not on the public add-on store) and attaches the
 # signed .xpi to a GitHub Release. It runs when you push a tag that starts with "v", for example v0.1.2.
 #
-# One-time setup, in the repository's Settings -> Secrets and variables -> Actions:
-#   AMO_JWT_ISSUER   the "JWT issuer" (key) from https://addons.mozilla.org/developers/addon/api/key/
-#   AMO_JWT_SECRET   the "JWT secret" from the same page
+# One-time setup, in the repository's Settings -> Secrets and variables -> Actions -> Secrets:
+#   WEB_EXT_API_KEY      the "JWT issuer" (key) from https://addons.mozilla.org/developers/addon/api/key/
+#   WEB_EXT_API_SECRET   the "JWT secret" from the same page
+# (AMO_JWT_ISSUER and AMO_JWT_SECRET are accepted as alternative names.)
 #
 # To release: raise "version" in manifest.json and package.json, commit, then
 #   git tag v0.1.2 && git push origin v0.1.2
@@ -23,6 +24,17 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
+      # GitHub gives a step an empty string, not an error, when a secret is missing or spelled differently.
+      - name: The Mozilla credentials must be set
+        env:
+          AMO_KEY: ${{ secrets.WEB_EXT_API_KEY || secrets.AMO_JWT_ISSUER }}
+          AMO_SECRET: ${{ secrets.WEB_EXT_API_SECRET || secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -z "$AMO_KEY" ] || [ -z "$AMO_SECRET" ]; then
+            echo "::error::WEB_EXT_API_KEY and/or WEB_EXT_API_SECRET is empty or missing. Add both under Settings > Secrets and variables > Actions > Secrets > New repository secret, spelled exactly like that."
+            exit 1
+          fi
 
       - uses: actions/setup-node@v4
         with:
@@ -49,8 +61,8 @@ jobs:
       # web-ext reads the key and secret from WEB_EXT_API_KEY / WEB_EXT_API_SECRET, so they never appear on the command line.
       - name: Sign with Mozilla (unlisted)
         env:
-          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
-          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY || secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET || secrets.AMO_JWT_SECRET }}
         run: >
           npx --yes web-ext sign
           --source-dir .

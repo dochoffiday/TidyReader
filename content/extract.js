@@ -8,8 +8,61 @@
 // Nothing here is trusted by the viewer: it runs every variant through DOMPurify again.
 'use strict';
 
+// ---------------------------------------------------------------- srcset
+// React-based sites (SFGate and many news sites) write only srcSet on their images, with no src. The
+// viewer's sanitiser removes srcset, so such an image would be left with nothing to load. These pick one
+// candidate to use as a plain src. They are pure functions, and are kept on globalThis (not as top-level
+// declarations) because this file is injected again on every click.
+globalThis.__tidyreaderSrcset = (function () {
+  const TARGET_WIDTH = 1200; // wide enough for a printed column, without taking the biggest original
+
+  /** "a.jpg 480w, b.jpg 960w" -> [{ url, width, density }]. URLs may contain commas (Cloudinary's do). */
+  function parseSrcset(value) {
+    const text = String(value || '');
+    const out = [];
+    let i = 0;
+    while (i < text.length) {
+      while (i < text.length && /[\s,]/.test(text[i])) i++;
+      if (i >= text.length) break;
+      const start = i;
+      while (i < text.length && !/\s/.test(text[i])) i++;
+      let url = text.slice(start, i);
+      let descriptor = '';
+      if (url.endsWith(',')) {
+        url = url.replace(/,+$/, ''); // a comma straight after the URL ends the candidate: no descriptor
+      } else {
+        let end = text.indexOf(',', i);
+        if (end < 0) end = text.length;
+        descriptor = text.slice(i, end).trim();
+        i = end + 1;
+      }
+      if (!url) continue;
+      const m = /^(\d+(?:\.\d+)?)\s*([wx])$/.exec(descriptor);
+      out.push({
+        url,
+        width: m && m[2] === 'w' ? Number(m[1]) : 0,
+        density: m && m[2] === 'x' ? Number(m[1]) : m ? 0 : 1,
+      });
+    }
+    return out;
+  }
+
+  /** One URL from a srcset: the smallest candidate that is wide enough to print well, else the largest. */
+  function pickFromSrcset(value) {
+    const all = parseSrcset(value);
+    const wide = all.filter((c) => c.width).sort((a, b) => a.width - b.width);
+    if (wide.length) return (wide.find((c) => c.width >= TARGET_WIDTH) || wide[wide.length - 1]).url;
+    const dense = all.filter((c) => c.density).sort((a, b) => a.density - b.density);
+    if (dense.length) return ([...dense].reverse().find((c) => c.density <= 2) || dense[0]).url;
+    return all.length ? all[0].url : '';
+  }
+
+  return { parseSrcset, pickFromSrcset };
+})();
+
 globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
   const doc = document;
+  const { pickFromSrcset } = globalThis.__tidyreaderSrcset;
   const XHTML = 'http://www.w3.org/1999/xhtml';
   const MAX_PAGE_HTML = 3000000; // keep the job comfortably inside the storage.session quota
 
@@ -108,14 +161,24 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
   // ---------------------------------------------------------------- Readability
   // A cloned document has no layout, so Readability cannot tell that an element is hidden by a
   // stylesheet or is a fixed cookie banner. Walk the live and the cloned body in lockstep (they have
-  // the same shape) and drop from the clone whatever is hidden or fixed on the live page.
+  // the same shape) and drop from the clone whatever is hidden or fixed on the live page. The same walk
+  // gives images that have no src of their own one (srcset-only images), since the live page knows which
+  // file the browser picked and the clone does not.
   //
   // Elements that are never rendered (scripts, styles, <template> ...) are "hidden" by definition but
   // must be left alone: pages such as Substack put their JSON-LD metadata (publish date, site name) in
   // a <script> inside <body>, and Readability reads that before it discards scripts itself.
   const NEVER_RENDERED = new Set(['script', 'style', 'noscript', 'template', 'link', 'meta']);
 
-  function dropHiddenFromClone(liveRoot, cloneRoot) {
+  /** Readability and the sanitiser need a plain src: take it from what the live image resolved to. */
+  function giveImageSource(liveImg, cloneImg) {
+    const own = (cloneImg.getAttribute('src') || '').trim();
+    if (own && !PLACEHOLDER_IMG.test(own)) return;
+    const src = bestImageSrc(liveImg);
+    if (src) cloneImg.setAttribute('src', src);
+  }
+
+  function prepareClone(liveRoot, cloneRoot) {
     if (!liveRoot || !cloneRoot) return;
     const live = doc.createTreeWalker(liveRoot, NodeFilter.SHOW_ELEMENT);
     const copy = cloneRoot.ownerDocument.createTreeWalker(cloneRoot, NodeFilter.SHOW_ELEMENT);
@@ -124,6 +187,7 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
       if (live.currentNode.localName !== copy.currentNode.localName) break; // shapes diverged: stop, do not guess
       if (NEVER_RENDERED.has(live.currentNode.localName)) continue;
       if (isHidden(live.currentNode)) doomed.push(copy.currentNode);
+      else if (live.currentNode.localName === 'img') giveImageSource(live.currentNode, copy.currentNode);
     }
     for (const node of doomed) node.remove();
   }
@@ -131,7 +195,7 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
   function extractArticle() {
     try {
       const clone = doc.cloneNode(true);
-      dropHiddenFromClone(doc.body, clone.body);
+      prepareClone(doc.body, clone.body);
       // Readability discards any element whose class or id looks like page furniture ("header", "menu",
       // "sidebar" ...). Substack gives every heading class="header-anchor-post", so every heading in
       // the post was thrown away. What a heading is called says nothing about whether it is content
@@ -180,6 +244,16 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
     ];
     for (const c of candidates) {
       if (c && c.trim() && !PLACEHOLDER_IMG.test(c)) return c.startsWith('data:') ? c : absolute(c);
+    }
+    // Images with only a srcset (React sites), or lazy loaders that keep it in data-srcset.
+    const fromSet = pickFromSrcset(img.getAttribute('srcset') || img.dataset.srcset);
+    if (fromSet) return absolute(fromSet);
+    const picture = img.parentElement && img.parentElement.localName === 'picture' ? img.parentElement : null;
+    if (picture) {
+      for (const source of picture.querySelectorAll('source')) {
+        const url = pickFromSrcset(source.getAttribute('srcset') || source.dataset.srcset);
+        if (url) return absolute(url);
+      }
     }
     return '';
   }

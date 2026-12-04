@@ -21,6 +21,7 @@ import {
   formatDate,
   hostOf,
   initialSource,
+  jobForSource,
   safeIconUrl,
 } from '../lib/content.js';
 import { getPath, setPath } from '../viewer/sidebar.js';
@@ -112,6 +113,27 @@ test('content: source choice falls back to what exists', () => {
   assert.equal(chooseSource({}, 'article'), null);
   assert.equal(initialSource({ ...job, selection: '<p>s</p>', preferred: 'selection' }), 'selection');
   assert.equal(initialSource({ ...job, selection: '<p>s</p>', preferred: 'auto' }), 'article');
+});
+
+test('content: a page with a recipe opens on the recipe card, and the other views stay available', () => {
+  const job = { recipe: '<h2>Ingredients</h2>', recipeName: 'Chia Berry Jam', article: '<p>a</p>', page: '<p>p</p>', title: 'Chia Berry Jam - PlantYou', subtitle: 'Available Now' };
+  assert.deepEqual(availableSources(job), ['recipe', 'article', 'page'], 'the card is listed first');
+  assert.equal(initialSource({ ...job, preferred: 'auto' }), 'recipe');
+  assert.equal(initialSource({ ...job, selection: '<p>s</p>', preferred: 'selection' }), 'selection', 'a selection still wins');
+  assert.equal(initialSource({ ...job, recipe: null, preferred: 'auto' }), 'article', 'no recipe: the article, as before');
+  assert.equal(chooseSource({ ...job, recipe: '' }, 'recipe'), 'article', 'an empty card does not count');
+  assert.equal(chooseSource(job, 'article'), 'article', 'asking for the article gets the article');
+  assert.equal(jobForSource(job, 'article'), job, 'other views see the job untouched');
+  const forRecipe = jobForSource(job, 'recipe');
+  assert.equal(forRecipe.title, 'Chia Berry Jam', "the recipe's own title");
+  assert.equal(forRecipe.subtitle, '', "the page's subtitle is not shown above a recipe");
+  assert.equal(jobForSource({ title: 'T' }, 'recipe').title, 'T', 'no recipe name: the page title');
+  assert.equal(job.subtitle, 'Available Now', 'the job itself is not changed');
+  const seen = [];
+  const built = buildContent(job, 'recipe', (h) => (seen.push(h), h));
+  assert.deepEqual(seen, ['<h2>Ingredients</h2>']);
+  assert.match(built.html, /class="pf-title">Chia Berry Jam<\/h1>/);
+  assert.ok(!built.html.includes('Available Now') && !built.html.includes('PlantYou'), 'title block uses the recipe name and no page subtitle');
 });
 
 test('content: header escapes everything and always contains every part that has data', () => {

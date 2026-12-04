@@ -11,6 +11,7 @@ import {
   hardenLinksAndImages,
   hostOf,
   initialSource,
+  jobForSource,
 } from '../lib/content.js';
 import { QUICK_REMOVE, removeBySelector, serialize } from '../lib/dom-ops.js';
 import { History } from '../lib/history.js';
@@ -383,7 +384,7 @@ function runMore(id) {
 
 async function saveMarkdown() {
   try {
-    const { message } = await exportMarkdown({ job: S.job, root, prefs: prefsPanel.prefs });
+    const { message } = await exportMarkdown({ job: jobForSource(S.job, S.source), root, prefs: prefsPanel.prefs });
     toast(message, 7000);
   } catch (err) {
     toast((err && err.message) || 'Could not save the file', 7000);
@@ -393,9 +394,10 @@ async function saveMarkdown() {
 function openRsvp() {
   picker.clearHover();
   // The title is read first if the title block is switched on, like on the printed page.
-  const title = normalizeSettings(S.settings).header.title ? S.job.title || '' : '';
+  const job = jobForSource(S.job, S.source); // the recipe card is titled by the recipe
+  const title = normalizeSettings(S.settings).header.title ? job.title || '' : '';
   const blocks = readingBlocks(root, { title });
-  if (!rsvp.open({ blocks, prefs: prefsPanel.prefs.rsvp, title: S.job.title || S.host })) toast('There is no text to read');
+  if (!rsvp.open({ blocks, prefs: prefsPanel.prefs.rsvp, title: job.title || S.host })) toast('There is no text to read');
 }
 
 function showExportSettings() {

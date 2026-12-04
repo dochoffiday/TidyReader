@@ -46,7 +46,20 @@ A new tab opens with the cleaned page. Everything is undoable (**Ctrl+Z**, **Ctr
 The mouse pointer becomes an arrow with a small trash can whenever a click will delete (Delete, Section,
 To end, including when Alt or Ctrl switches to them). While hovering, **↑ / ↓** widen or narrow what is highlighted. **Remove all…** deletes every image,
 table, list, nav/sidebar/footer…, or unwraps all links. The selector box removes anything matching a CSS
-selector. **Source** switches between the reader-view article, the whole page, and your selection.
+selector. **Source** switches between the recipe card (on recipe pages), the reader-view article, the whole
+page, and your selection.
+
+### Recipes
+
+On a page that publishes a recipe, TidyReader opens the **Recipe card** first: a photo, the description, the
+times and yield, the ingredients, the equipment, numbered instructions, the notes and the nutrition facts, and
+none of the story, menus and ads around them. The plantyou.com chia berry jam page prints as 16 pages in
+reader view and 2 as a recipe card (1 with the Two columns preset). The recipe is read from the page's
+schema.org `Recipe` data (JSON-LD), which almost every recipe site includes; the photo, the **Notes** and
+**Equipment** sections and the ingredient group names ("For the sauce") are read from the recipe card on the page
+when there is one. Ingredient groups are only recognised on WP Recipe Maker pages. Pick **Article** or **Whole
+page** in **Source** to see the rest of the page. A page with several different recipes (a round-up) gets no
+recipe card, since there is no telling which one you want.
 
 ### Save as Markdown and the RSVP reader
 
@@ -128,10 +141,18 @@ Page content is run through DOMPurify before it is shown (no scripts, forms, fra
 - Images load from their original site; ones that need your login or block hotlinking won't show.
 - Some sites list an image only in a `srcset` (several sizes) and give it no plain address. TidyReader uses the
   size the page itself showed, or else one about 1200 pixels wide, so it prints well without a huge download.
+  An image that finished loading always gets the exact file the page loaded, never a different size from its
+  `src` attribute, and an empty placeholder (a 1-pixel GIF, an empty SVG) is never used as the picture.
+- On a long article the text extractor (Readability) can keep only the body and drop the picture in the
+  article's header. TidyReader puts that lead picture back when it sits in a `<figure>` inside the same
+  `<article>`, comes before the first paragraph and is at least 300 x 120 pixels. A lead picture that is not in
+  a `<figure>` is not restored; switch Source to Whole page for those.
 - Substack footnotes are kept and shown after the text, each with its number at the start of its line, and
   the numbers in the text become superscripts (the links between the two are dropped: there is no page to
   jump around in). A note that starts with an image gets its number on a line of its own above it. Footnote
   markup on other sites is whatever Readability keeps.
+- The recipe card needs the page's JSON-LD recipe data with ingredients and steps. Pages that only mark their
+  recipe up some other way (old microdata, plain text) are shown as articles.
 - Whole-page mode keeps what is visible but can't recreate a site's own layout; article mode needs an
   article-shaped page (Readability decides). Switch **Source** if one gives a poor result.
 - Restricted pages (`about:*`, addons.mozilla.org, Firefox's PDF viewer) cannot be read by any extension;
@@ -160,7 +181,7 @@ python tests/firefox/e2e.py   # real headless Firefox: installs the add-on, pres
 runs them in Firefox). The viewer can be developed without installing the extension: the dev server
 injects `tests/shim.js`, a fake `browser.*` API.
 
-Layout: `background.js` (button → extract → open viewer), `content/extract.js` (runs in the page),
+Layout: `background.js` (button → extract → open viewer), `content/recipe.js` and `content/extract.js` (run in the page),
 `lib/` (settings model, CSS generator, DOM operations, picker, presets, storage, Markdown and export, RSVP engine), `viewer/` (the UI),
 `vendor/` (see `vendor/README.md`: Mozilla Readability, Apache-2.0; DOMPurify, Apache-2.0 / MPL-2.0).
 

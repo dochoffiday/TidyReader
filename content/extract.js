@@ -1,6 +1,8 @@
 // Injected into the page (isolated content-script world) together with vendor/Readability.js.
 // Defines globalThis.__tidyreaderExtract(), which returns plain, structured-cloneable data:
 //
+//   recipe     HTML for a compact recipe card, built from the page's schema.org Recipe (or null), and
+//              recipeName, the recipe's own title (see content/recipe.js, which is injected first)
 //   article    HTML from Mozilla Readability (or null if the page is not article-like)
 //   page       a cleaned copy of everything that is actually visible on the page
 //   selection  HTML of whatever the user has selected (or null)
@@ -170,10 +172,33 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
   // a <script> inside <body>, and Readability reads that before it discards scripts itself.
   const NEVER_RENDERED = new Set(['script', 'style', 'noscript', 'template', 'link', 'meta']);
 
-  /** Readability and the sanitiser need a plain src: take it from what the live image resolved to. */
+  /**
+   * The file the browser really fetched and drew for this image, as an http(s) URL, or '' when it has not
+   * loaded (yet), failed, or is a placeholder. A blob: URL belongs to the page and would not open in the viewer.
+   */
+  function shownSrc(img) {
+    const url = img.currentSrc;
+    if (!url || !/^https?:/i.test(url) || !img.complete || img.naturalWidth < 1) return '';
+    return isPlaceholder(url) ? '' : url;
+  }
+
+  /**
+   * Readability and the sanitiser need a plain src, and it should be one that is known to work. The src
+   * attribute is only the fallback for browsers without srcset: it can be a placeholder, or a size the page
+   * never requested (so the viewer, a different origin that sends no cookies, may be refused it by the CDN
+   * where the file the page itself loaded would have come from the cache). So an image that loaded gets the
+   * file it loaded; otherwise it keeps its own src, or gets the best one that can be found.
+   */
   function giveImageSource(liveImg, cloneImg) {
+    const shown = shownSrc(liveImg);
+    if (shown) {
+      cloneImg.setAttribute('src', shown);
+      cloneImg.removeAttribute('srcset');
+      cloneImg.removeAttribute('sizes');
+      return;
+    }
     const own = (cloneImg.getAttribute('src') || '').trim();
-    if (own && !PLACEHOLDER_IMG.test(own)) return;
+    if (own && !isPlaceholder(own)) return;
     const src = bestImageSrc(liveImg);
     if (src) cloneImg.setAttribute('src', src);
   }
@@ -192,6 +217,64 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
     for (const node of doomed) node.remove();
   }
 
+  // ---------------------------------------------------------------- lead picture
+  // Readability scores blocks of text and keeps the best one. On a long article that is the body (a <section>
+  // of paragraphs) and not the <article> around it, so the picture in the article's <header> is thrown away.
+  // (The Atlantic: a short, paywalled copy keeps it, the full essay does not.) After Readability has chosen,
+  // look in the live page for a picture that belongs to the same <article>, comes before the first paragraph
+  // and sits in a <figure>, and put it back at the top if the extracted text has no picture there.
+  const squash = (text) => (text || '').replace(/\s+/g, ' ').trim();
+  const LEAD_MIN_WIDTH = 300;
+  const LEAD_MIN_HEIGHT = 120;
+
+  const isBodyParagraph = (p) => squash(p.textContent).length >= 80;
+  const follows = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING); // b comes after a
+
+  function hiddenWithin(el, ancestor) {
+    for (let e = el; e && e !== ancestor.parentElement; e = e.parentElement) if (isHidden(e)) return true;
+    return false;
+  }
+
+  /** The picture to put back, as { src, alt, caption }, or null when the text already has one or none fits. */
+  function findLeadFigure(contentHtml) {
+    const extracted = new DOMParser().parseFromString(contentHtml, 'text/html').body;
+    const first = [...extracted.querySelectorAll('p')].find(isBodyParagraph);
+    if (!first) return null;
+    const present = [...extracted.querySelectorAll('img')];
+    if (present.some((img) => follows(img, first))) return null; // the text already opens with a picture
+    const key = squash(first.textContent).slice(0, 60);
+    const livePara = [...doc.querySelectorAll('p')].find((p) => squash(p.textContent).startsWith(key) && !isHidden(p));
+    const article = livePara && livePara.closest('article');
+    if (!article) return null;
+    const known = new Set(present.map((img) => img.getAttribute('src')));
+    for (const img of article.querySelectorAll('img')) {
+      if (!follows(img, livePara)) break; // reached the text
+      const figure = img.closest('figure');
+      if (!figure || !article.contains(figure) || hiddenWithin(img, article)) continue;
+      const box = img.getBoundingClientRect();
+      if (box.width < LEAD_MIN_WIDTH || box.height < LEAD_MIN_HEIGHT) continue; // an avatar, an icon
+      const src = shownSrc(img) || bestImageSrc(img);
+      if (!src || known.has(src)) continue;
+      const caption = figure.querySelector('figcaption');
+      return { src, alt: img.getAttribute('alt') || '', caption: caption ? squash(caption.textContent) : '' };
+    }
+    return null;
+  }
+
+  function leadFigureHtml(lead) {
+    const figure = doc.createElement('figure');
+    const img = doc.createElement('img');
+    img.setAttribute('src', lead.src);
+    if (lead.alt) img.setAttribute('alt', lead.alt);
+    figure.append(img);
+    if (lead.caption) {
+      const caption = doc.createElement('figcaption');
+      caption.textContent = lead.caption;
+      figure.append(caption);
+    }
+    return figure.outerHTML;
+  }
+
   function extractArticle() {
     try {
       const clone = doc.cloneNode(true);
@@ -208,6 +291,8 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
       const parsed = new Readability(clone, { keepClasses: false, charThreshold: 200 }).parse();
       if (parsed && parsed.content && (parsed.textContent || '').trim().length > 80) {
         if (notes.length) parsed.content += '<hr>' + notes.map((note) => note.outerHTML).join('');
+        const lead = findLeadFigure(parsed.content);
+        if (lead) parsed.content = leadFigureHtml(lead) + parsed.content;
         return parsed;
       }
     } catch (err) {
@@ -231,7 +316,21 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
     'a', 'b', 'i', 'em', 'strong', 'small', 'figure', 'blockquote', 'dl', 'dt', 'dd', 'table', 'tbody',
     'thead', 'tfoot', 'tr', 'td', 'th', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'label', 'form', 'font', 'center',
   ]);
+  // Lazy loaders put a stand-in in src until the real file is wanted: a tiny GIF or PNG, or an empty SVG
+  // that only reserves the space (<svg viewBox="0 0 800 450"></svg>). An SVG that draws something is a real image.
   const PLACEHOLDER_IMG = /^data:image\/(gif|png);base64,.{0,200}$/i;
+  const EMPTY_SVG = /^\s*(<\?xml[^>]*>\s*)?<svg\b[^>]*?(\/>|>\s*<\/svg>)\s*$/i;
+
+  function isPlaceholder(src) {
+    if (PLACEHOLDER_IMG.test(src)) return true;
+    if (!/^data:image\/svg\+xml/i.test(src) || src.length > 1000) return false;
+    try {
+      const body = src.slice(src.indexOf(',') + 1);
+      return EMPTY_SVG.test(/;base64,/i.test(src.slice(0, 60)) ? atob(body) : decodeURIComponent(body));
+    } catch (err) {
+      return false;
+    }
+  }
 
   function bestImageSrc(img) {
     const candidates = [
@@ -243,7 +342,7 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
       img.dataset.lazyload,
     ];
     for (const c of candidates) {
-      if (c && c.trim() && !PLACEHOLDER_IMG.test(c)) return c.startsWith('data:') ? c : absolute(c);
+      if (c && c.trim() && !isPlaceholder(c.trim())) return c.startsWith('data:') ? c : absolute(c);
     }
     // Images with only a srcset (React sites), or lazy loaders that keep it in data-srcset.
     const fromSet = pickFromSrcset(img.getAttribute('srcset') || img.dataset.srcset);
@@ -271,50 +370,53 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
     );
   }
 
-  function copyChildren(src, dst) {
-    for (let n = src.firstChild; n; n = n.nextSibling) {
-      if (n.nodeType === Node.TEXT_NODE) {
-        dst.appendChild(doc.createTextNode(n.nodeValue));
-        continue;
-      }
-      if (n.nodeType !== Node.ELEMENT_NODE) continue;
-      const name = n.localName;
-      if (SKIP.has(name) || n.namespaceURI !== XHTML) continue;
-      if (isHidden(n)) continue;
-
-      if (isFootnoteRef(n)) {
-        dst.appendChild(superscript(doc, n.textContent, true));
-        continue;
-      }
-      if (isFootnote(n)) {
-        const holder = doc.createElement('div');
-        copyChildren(n.firstElementChild.nextElementSibling, holder);
-        dst.appendChild(numberedNote(doc, n.firstElementChild.textContent, holder));
-        continue;
-      }
-
-      if (name === 'img') {
-        const src = bestImageSrc(n);
-        if (!src) continue;
-        if (n.complete && n.naturalWidth > 0 && n.naturalWidth < 3) continue; // tracking pixel
-        const copy = doc.createElement('img');
-        copy.setAttribute('src', src);
-        const alt = n.getAttribute('alt');
-        if (alt) copy.setAttribute('alt', alt);
-        dst.appendChild(copy);
-        continue;
-      }
-
-      const copy = doc.createElement(name);
-      for (const attr of n.attributes) {
-        if (!KEEP_ATTRS.has(attr.name)) continue;
-        copy.setAttribute(attr.name, attr.name === 'href' ? absolute(attr.value) : attr.value);
-      }
-      copyChildren(n, copy);
-      if (DROP_IF_EMPTY.has(name) && !copy.firstChild) continue;
-      if (DROP_IF_EMPTY.has(name) && !copy.textContent.trim() && !copy.querySelector('img,hr,br')) continue;
-      dst.appendChild(copy);
+  /** Copies one node (and what is inside it) into `dst`, leaving out whatever is hidden, scripted or empty. */
+  function copyNode(n, dst) {
+    if (n.nodeType === Node.TEXT_NODE) {
+      dst.appendChild(doc.createTextNode(n.nodeValue));
+      return;
     }
+    if (n.nodeType !== Node.ELEMENT_NODE) return;
+    const name = n.localName;
+    if (SKIP.has(name) || n.namespaceURI !== XHTML) return;
+    if (isHidden(n)) return;
+
+    if (isFootnoteRef(n)) {
+      dst.appendChild(superscript(doc, n.textContent, true));
+      return;
+    }
+    if (isFootnote(n)) {
+      const holder = doc.createElement('div');
+      copyChildren(n.firstElementChild.nextElementSibling, holder);
+      dst.appendChild(numberedNote(doc, n.firstElementChild.textContent, holder));
+      return;
+    }
+
+    if (name === 'img') {
+      const src = bestImageSrc(n);
+      if (!src) return;
+      if (n.complete && n.naturalWidth > 0 && n.naturalWidth < 3) return; // tracking pixel
+      const copy = doc.createElement('img');
+      copy.setAttribute('src', src);
+      const alt = n.getAttribute('alt');
+      if (alt) copy.setAttribute('alt', alt);
+      dst.appendChild(copy);
+      return;
+    }
+
+    const copy = doc.createElement(name);
+    for (const attr of n.attributes) {
+      if (!KEEP_ATTRS.has(attr.name)) continue;
+      copy.setAttribute(attr.name, attr.name === 'href' ? absolute(attr.value) : attr.value);
+    }
+    copyChildren(n, copy);
+    if (DROP_IF_EMPTY.has(name) && !copy.firstChild) return;
+    if (DROP_IF_EMPTY.has(name) && !copy.textContent.trim() && !copy.querySelector('img,hr,br')) return;
+    dst.appendChild(copy);
+  }
+
+  function copyChildren(src, dst) {
+    for (let n = src.firstChild; n; n = n.nextSibling) copyNode(n, dst);
   }
 
   function extractPage() {
@@ -426,8 +528,94 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
     return article && squash(article.textContent).includes(text) ? '' : text;
   }
 
+  // ---------------------------------------------------------------- recipe card
+  // The recipe itself comes from the page's JSON-LD (content/recipe.js). Three things are not in it, or not in
+  // a usable form, so they are read from the recipe card on the page: the photo (the one the page shows, which
+  // is already loaded and in the cache), the Notes and Equipment sections, and the ingredient group names.
+  const HEADING = 'h1,h2,h3,h4,h5,h6';
+  const INGREDIENTS_TITLE = /^ingredients?:?$/i;
+  const INSTRUCTIONS_TITLE = /^(?:instructions?|directions?|method|steps|preparation):?$/i;
+  const jsonLdBlocks = () => {
+    const blocks = [];
+    for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {
+      try {
+        blocks.push(JSON.parse(script.textContent.replace(/^\s*<!\[CDATA\[|\]\]>\s*$/g, '')));
+      } catch (e) {
+        // not JSON; the other blocks may still be
+      }
+    }
+    return blocks;
+  };
+
+  /** The smallest element that holds both an "Ingredients" and an "Instructions" heading: the recipe card. */
+  function findRecipeCard() {
+    const titles = [...doc.querySelectorAll(HEADING)].filter((h) => INGREDIENTS_TITLE.test(squash(h.textContent)) && !isHidden(h));
+    for (const heading of titles) {
+      let el = heading.parentElement;
+      for (let depth = 0; el && el !== doc.body && depth < 8; depth++, el = el.parentElement) {
+        if ([...el.querySelectorAll(HEADING)].some((h) => INSTRUCTIONS_TITLE.test(squash(h.textContent)))) return { root: el, ingredients: heading };
+      }
+    }
+    return null;
+  }
+
+  /** The photo shown in the card: a loaded, visible picture of some size that comes before the ingredients. */
+  function recipeCardPhoto(card) {
+    for (const img of card.root.querySelectorAll('img')) {
+      if (!follows(img, card.ingredients) || hiddenWithin(img, card.root)) continue;
+      const box = img.getBoundingClientRect();
+      const src = shownSrc(img) || (img.complete ? '' : bestImageSrc(img));
+      if (src && box.width >= 100 && box.height >= 100) return { src, alt: img.getAttribute('alt') || '' };
+    }
+    return null;
+  }
+
+  /** What sits under a heading in the card (Notes, Equipment), copied the way the whole-page view copies things. */
+  function cardSection(card, title) {
+    const heading = [...card.root.querySelectorAll(HEADING)].find((h) => title.test(squash(h.textContent)) && !isHidden(h));
+    if (!heading) return '';
+    const holder = doc.createElement('div');
+    for (let n = heading.nextElementSibling; n && !n.matches(HEADING); n = n.nextElementSibling) copyNode(n, holder);
+    return squash(holder.textContent) || holder.querySelector('img') ? holder.innerHTML : '';
+  }
+
+  /** WP Recipe Maker wraps each ingredient group in its own element, with the group's name inside. */
+  function ingredientGroups(card) {
+    const groups = [...card.root.querySelectorAll('.wprm-recipe-ingredient-group')].filter((g) => !isHidden(g));
+    return groups.map((g) => {
+      const name = g.querySelector('.wprm-recipe-group-name');
+      return { name: name ? squash(name.textContent) : '', count: [...g.querySelectorAll('li')].filter((li) => !isHidden(li)).length };
+    });
+  }
+
+  function extractRecipe() {
+    try {
+      const recipe = globalThis.__tidyreaderRecipe && globalThis.__tidyreaderRecipe.pickRecipe(jsonLdBlocks());
+      if (!recipe) return null;
+      const card = findRecipeCard();
+      const extras = {};
+      const photo = card && recipeCardPhoto(card);
+      if (photo) {
+        extras.cover = photo.src;
+        extras.coverAlt = photo.alt;
+      } else if (recipe.image) {
+        extras.cover = absolute(recipe.image);
+      }
+      if (card) {
+        extras.ingredientGroups = ingredientGroups(card);
+        extras.equipmentHtml = cardSection(card, /^(?:equipment|tools?|special equipment):?$/i);
+        extras.notesHtml = cardSection(card, /^(?:recipe )?notes?:?$/i);
+      }
+      return { name: recipe.name, html: globalThis.__tidyreaderRecipe.recipeHtml(recipe, extras) };
+    } catch (err) {
+      console.warn('TidyReader: could not read the recipe', err);
+      return null;
+    }
+  }
+
   // ---------------------------------------------------------------- assemble
   const article = extractArticle();
+  const recipe = extractRecipe();
   const publishedTime = findPublishedTime(article);
   const title = (article && article.title) || doc.title || location.hostname;
 
@@ -441,6 +629,8 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
     favicon: findFavicon(),
     lang: (article && article.lang) || doc.documentElement.lang || '',
     dir: (article && article.dir) || doc.documentElement.dir || '',
+    recipe: recipe ? recipe.html : null,
+    recipeName: recipe ? recipe.name : '',
     article: article ? article.content : null,
     page: extractPage(),
     selection: extractSelection(),

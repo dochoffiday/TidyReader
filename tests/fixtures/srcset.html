@@ -19,6 +19,11 @@
     <figure><img alt="Lazy" class="lazyload" data-srcset="/tests/fixtures/img/lazy-480.jpg 480w, /tests/fixtures/img/lazy-1440.jpg 1440w"/></figure>
     <figure><img alt="Placeholder" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" srcset="/tests/fixtures/img/ph-480.jpg 480w, /tests/fixtures/img/ph-1200.jpg 1200w"/></figure>
     <figure><img alt="Plain" src="/tests/fixtures/img/plain.jpg"/></figure>
+    <!-- Images that really loaded: the file the browser drew wins over a src it never requested -->
+    <figure><img alt="Loaded srcset" src="/tests/fixtures/img/never-requested.jpg" srcset="/tests/fixtures/img/loaded-b.png 1x, /tests/fixtures/img/loaded-b.png 2x"/></figure>
+    <figure><img alt="Loaded src" src="/tests/fixtures/img/loaded-a.png"/></figure>
+    <!-- A lazy loader that reserves space with an empty SVG; the real file is in data-src -->
+    <figure><img alt="Svg placeholder" src="data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%20800%20450%27%3E%3C%2Fsvg%3E" data-src="/tests/fixtures/img/ph-svg.jpg"/></figure>
     <p>Whatever the commission decides, the pressure on the grid is not going away: the companies building the data centers have told regulators that they expect to need several times as much power within the decade.</p>
   </article>
   <footer><p>Copyright</p></footer>

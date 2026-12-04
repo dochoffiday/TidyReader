@@ -30,7 +30,7 @@ async function run(tab, preferred) {
     await api.action.setBadgeText({ text: '', tabId: tab.id });
     await api.scripting.executeScript({
       target: { tabId: tab.id },
-      files: ['vendor/Readability.js', 'content/extract.js'],
+      files: ['vendor/Readability.js', 'content/recipe.js', 'content/extract.js'],
     });
     // Second call runs in the same isolated world, so the global defined by extract.js is visible.
     const [injection] = await api.scripting.executeScript({

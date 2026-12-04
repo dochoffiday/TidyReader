@@ -18,7 +18,7 @@ async function load(fixture) {
     frame.src = `/tests/fixtures/${fixture}.html`;
   });
   const d = frame.contentDocument;
-  for (const src of ['/vendor/Readability.js', '/content/extract.js']) {
+  for (const src of ['/vendor/Readability.js', '/content/recipe.js', '/content/extract.js']) {
     await new Promise((resolve, reject) => {
       const s = d.createElement('script');
       s.src = src;
@@ -253,6 +253,124 @@ test('srcset fixture: images that only have a srcset (React sites such as SFGate
     assert.ok(/\/img\/ph-1200\.jpg$/.test(found.Placeholder), name + ': a 1x1 placeholder src is replaced: ' + found.Placeholder);
     assert.ok(found.Plain.endsWith('/img/plain.jpg'), name + ': an image that has a src is left alone: ' + found.Plain);
   }
+});
+
+test('srcset fixture: an image that loaded gets the file the browser drew, not a src it never requested; an empty SVG placeholder is replaced', () => {
+  const srcs = (html) => Object.fromEntries([...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('img')].map((i) => [i.getAttribute('alt'), i.getAttribute('src')]));
+  for (const [name, html] of [['article', jobs.srcset.article], ['page', jobs.srcset.page]]) {
+    const found = srcs(html);
+    assert.ok(/\/img\/loaded-b\.png$/.test(found['Loaded srcset']), name + ': the srcset file that loaded, not the src attribute: ' + found['Loaded srcset']);
+    assert.ok(/\/img\/loaded-a\.png$/.test(found['Loaded src']), name + ': a plain loaded src is kept: ' + found['Loaded src']);
+    assert.ok(/\/img\/ph-svg\.jpg$/.test(found['Svg placeholder']), name + ': an empty SVG is a placeholder: ' + found['Svg placeholder']);
+  }
+  assert.ok(!/srcset=/.test(jobs.srcset.article.match(/<img[^>]*alt="Loaded srcset"[^>]*>/)[0]), 'article: the srcset is dropped once the src is the loaded file');
+});
+
+const articleDoc = (html) => new DOMParser().parseFromString(html, 'text/html');
+const imgNames = (html) => [...articleDoc(html).querySelectorAll('img')].map((i) => (i.getAttribute('src') || '').split('/').pop());
+const beforeFirstParagraph = (html) => {
+  const d = articleDoc(html);
+  const img = d.querySelector('img');
+  const p = [...d.querySelectorAll('p')].find((el) => el.textContent.trim().length >= 80); // the first real paragraph, not the one-line dek
+  return !!img && !!p && !!(img.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING);
+};
+
+test('lead picture: a long article makes Readability keep only the body, and the picture from the <header> is put back', async () => {
+  const w = await load('lead-long');
+  const job = w.__tidyreaderExtract();
+  assert.ok(job.article, 'article variant exists');
+  assert.deepEqual(imgNames(job.article), ['loaded-a.png'], 'the lead picture, and not the 40px avatar: ' + imgNames(job.article));
+  assert.ok(beforeFirstParagraph(job.article), 'it comes before the first paragraph');
+  assert.ok(/<figcaption>Studio Archive \/ Getty<\/figcaption>/.test(job.article), 'with its credit line');
+  assert.ok(/alt="A still from the film"/.test(job.article), 'and its alt text');
+  assert.ok(/The Christian podcaster/.test(job.article), 'the text is still there');
+  assert.ok(imgNames(job.page).includes('loaded-a.png'), 'whole page still has it too');
+});
+
+test('lead picture: a short article that already keeps it does not get a second copy', async () => {
+  const w = await load('lead-short');
+  const job = w.__tidyreaderExtract();
+  assert.equal(imgNames(job.article).filter((n) => n === 'loaded-a.png').length, 1, 'exactly one lead picture: ' + imgNames(job.article));
+  assert.ok(beforeFirstParagraph(job.article), 'and it is before the first paragraph');
+});
+
+test('lead picture: not added when it is too small, hidden, outside the article, or not in a figure', async () => {
+  const w = await load('lead-long');
+  const d = w.document;
+  const run = () => imgNames(w.__tidyreaderExtract().article);
+  d.querySelector('.lead').style.width = '120px';
+  d.querySelector('.lead').style.height = '60px';
+  assert.deepEqual(run(), [], 'a small picture is not a lead picture');
+  d.querySelector('.lead').style.cssText = 'display:block;width:640px;height:360px';
+  assert.deepEqual(run(), ['loaded-a.png'], 'restored: back again');
+  d.querySelector('.ArticleLeadArt_root').style.display = 'none';
+  assert.deepEqual(run(), [], 'a hidden picture is left out');
+  d.querySelector('.ArticleLeadArt_root').style.display = '';
+  const figure = d.querySelector('figure');
+  const loose = d.createElement('div');
+  loose.append(...figure.childNodes);
+  figure.replaceWith(loose);
+  assert.deepEqual(run(), [], 'a picture that is not in a <figure> is left out');
+});
+
+const recipeDoc = (html) => articleDoc(html);
+
+test('recipe fixture: the card is built from the structured data plus what the page shows', async () => {
+  const w = await load('recipe');
+  const job = w.__tidyreaderExtract();
+  assert.ok(job.recipe, 'a recipe is offered');
+  assert.equal(job.recipeName, 'Chia Berry Jam');
+  const d = recipeDoc(job.recipe);
+  const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : '');
+  assert.deepEqual([...d.querySelectorAll('h2')].map(text), ['Ingredients', 'Equipment', 'Instructions', 'Notes'], 'sections in order');
+  assert.deepEqual([...d.querySelectorAll('h3')].map(text), ['For the jam', 'To serve'], 'ingredient groups from the card');
+  assert.deepEqual([...d.querySelectorAll('li')].slice(0, 3).map(text), ['2 cups blueberries', '2 tablespoons chia seeds', '1 slice toast']);
+  assert.equal(d.querySelectorAll('ol li').length, 3, 'three numbered steps');
+  const cover = d.querySelector('figure[role="doc-cover"] img');
+  assert.ok(cover && /\/img\/loaded-b\.png$/.test(cover.getAttribute('src')), 'the photo the page showed (not the structured-data one): ' + (cover && cover.getAttribute('src')));
+  assert.equal(cover.getAttribute('alt'), 'Chia berry jam in a glass jar.');
+  assert.ok(/<strong>Prep:<\/strong> 5 min &middot; <strong>Cook:<\/strong> 15 min &middot; <strong>Total:<\/strong> 20 min &middot; <strong>Makes:<\/strong> 2 cups/.test(job.recipe), 'matches /<strong>Prep:<\/strong> 5 min &middot; <strong>Co');
+  assert.ok(/Notes<\/h2>.*Keeps for <b>one week<\/b> in the fridge\./.test(job.recipe), 'matches /Notes<\/h2>.*Keeps for <b>one week<\/b> in the fr');
+  const link = d.querySelector('a[href*="masher"]');
+  assert.ok(link && /^http:\/\/[^/]+\/shop\/masher$/.test(link.getAttribute('href')), 'equipment keeps its links, made absolute: ' + (link && link.getAttribute('href')));
+  assert.ok(!/Print Recipe|<button/.test(job.recipe), 'the card\'s buttons are not copied');
+  assert.ok(/Nutrition<\/strong> \(per serving\): Calories 178 kcal/.test(job.recipe), 'matches /Nutrition<\/strong> \(per serving\): Calories 178');
+  const clean = window.DOMPurify.sanitize(job.recipe, PURIFY_CONFIG);
+  assert.ok(/<figure role="doc-cover">/.test(clean), 'the cover role survives the sanitiser, so the thumbnail CSS can find it');
+  assert.ok(job.article && job.page, 'article and whole page are still there');
+});
+
+test('recipe fixture: no card on the page, so the photo comes from the structured data and there are no notes', async () => {
+  const w = await load('recipe-ld-only');
+  const job = w.__tidyreaderExtract();
+  assert.ok(job.recipe, 'still a recipe');
+  const d = recipeDoc(job.recipe);
+  const cover = d.querySelector('figure[role="doc-cover"] img');
+  assert.equal(cover && cover.getAttribute('src'), 'https://images.example.test/jam-1x1.jpg');
+  assert.deepEqual([...d.querySelectorAll('h2')].map((h) => h.textContent), ['Ingredients', 'Instructions']);
+  assert.equal(d.querySelectorAll('h3').length, 0, 'no groups without a card');
+  assert.equal(d.querySelectorAll('ul li').length, 3);
+});
+
+test('recipe fixture: a round-up of different recipes, and pages without a recipe, get no recipe card', async () => {
+  const roundup = (await load('recipe-roundup')).__tidyreaderExtract();
+  assert.equal(roundup.recipe, null, 'two different recipes: not offered');
+  assert.equal(roundup.recipeName, '');
+  assert.ok(roundup.article, 'but the article is');
+  assert.equal(jobs.article.recipe, null, 'an ordinary article has none');
+  assert.equal(jobs.app.recipe, null, 'nor does an app page');
+});
+
+test('recipe fixture: a hidden card photo is not used, and a missing section is simply left out', async () => {
+  const w = await load('recipe');
+  const d = w.document;
+  d.querySelector('.wprm-recipe-image').style.display = 'none';
+  d.querySelector('.wprm-recipe-notes-container').remove();
+  d.querySelector('.wprm-recipe-equipment-container').remove();
+  const job = w.__tidyreaderExtract();
+  const page = recipeDoc(job.recipe);
+  assert.equal(page.querySelector('figure img').getAttribute('src'), 'https://images.example.test/jam-1x1.jpg', 'falls back to the structured-data photo');
+  assert.deepEqual([...page.querySelectorAll('h2')].map((h) => h.textContent), ['Ingredients', 'Instructions']);
 });
 
 test('srcset fixture: the sanitiser strips srcset, and the images keep their src', () => {

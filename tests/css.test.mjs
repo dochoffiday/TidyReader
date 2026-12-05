@@ -89,6 +89,17 @@ test('header parts are hidden through CSS', () => {
   assert.ok(!rule.includes('.pf-site') && !rule.includes('.pf-title'));
 });
 
+test('header: a row is hidden when none of its parts is shown (icon + address; author + date)', () => {
+  const rule = (header, row) => css({ header }).split('\n').find((l) => l.endsWith('{display:none}') && l.includes(row));
+  assert.ok(rule({ favicon: false, url: false }, '.pf-source'), 'icon and address off');
+  assert.ok(!rule({ favicon: false }, '.pf-source'), 'the address is still shown');
+  assert.ok(!rule({ url: false }, '.pf-source'), 'the icon is still shown');
+  assert.ok(rule({ byline: false, date: false }, '.pf-credit'), 'author and date off');
+  assert.ok(!rule({ byline: false }, '.pf-credit'), 'the date is still shown');
+  assert.ok(!rule({ date: false }, '.pf-credit'), 'the author is still shown');
+  assert.ok(!rule({}, '.pf-source') && !rule({}, '.pf-credit'), 'nothing hidden by default');
+});
+
 test('page: paper size, orientation and margin go into @page', () => {
   const out = buildCss({ page: { paper: 'a4', orientation: 'landscape', margin: '12mm' } });
   assert.equal(out.pageCss, '@page{size:a4 landscape;margin:12mm}');
@@ -198,7 +209,7 @@ test('header: the rule sits under the title, and the favicon size comes after th
   assert.ok(out.includes('.pf-top){padding-bottom:' + HEADER_SPACING.aboveRule + ';border-bottom:1px solid'), 'the rule belongs to .pf-top');
   assert.ok(out.includes('.pf-title){margin:0}'));
   assert.ok(!/\.pf-header\)\{[^}]*border-bottom/.test(out), 'the header itself has no border any more');
-  assert.match(out, /\.pf-source\)\{display:flex;[^}]*justify-content:space-between/);
+  assert.match(out, /\.pf-credit\)\{display:flex;[^}]*justify-content:space-between/);
   assert.match(out, /\.pf-date\)\{[^}]*margin-left:auto/);
   assert.ok(out.indexOf('.pf-favicon)') > out.indexOf('max-width:100%;height:auto'), 'favicon rule wins by order');
   assert.match(css({ images: { show: false } }), /img:not\(\.pf-favicon\), #pf-content picture\)\{display:none\}/);

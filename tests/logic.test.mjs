@@ -170,12 +170,12 @@ test('sidebar: getPath / setPath create missing levels', () => {
   assert.equal(o.columns.count, 3);
 });
 
-test('content: header reads title, then [icon + address ... date], then site name, then author', () => {
+test('content: header reads title, then [icon + address], then site name, then [author ... date]', () => {
   const html = buildHeaderHtml({
     title: 'T', subtitle: 'A subtitle', byline: 'Pat', siteName: 'The Site', url: 'https://x.test/p', publishedTime: '2026-10-13T04:34:57Z',
     favicon: 'https://x.test/favicon.ico',
   });
-  const order = ['pf-title', 'pf-subtitle', 'pf-source', 'pf-favicon', 'pf-url', 'pf-date', 'pf-site', 'pf-by'].map((c) => html.indexOf('class="' + c + '"'));
+  const order = ['pf-title', 'pf-subtitle', 'pf-source', 'pf-favicon', 'pf-url', 'pf-site', 'pf-credit', 'pf-by', 'pf-date'].map((c) => html.indexOf('class="' + c + '"'));
   assert.ok(order.every((i) => i >= 0), 'every part present: ' + order);
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'in reading order');
   assert.match(html, /<img class="pf-favicon" src="https:\/\/x\.test\/favicon\.ico" alt="" referrerpolicy="no-referrer">/);
@@ -196,6 +196,17 @@ test('content: only icons an <img> can safely show are used, and the address row
   }
   const html = buildHeaderHtml({ title: 'T', favicon: 'javascript:alert(1)' });
   assert.ok(!html.includes('<img') && !html.includes('javascript:') && !html.includes('pf-source'));
+});
+
+test('content: the date shares the author\'s row, and a row exists only when it has something in it', () => {
+  const full = buildHeaderHtml({ title: 'T', byline: 'Pat', siteName: 'The Site', url: 'https://x.test/p', publishedTime: '2026-10-13T04:34:57Z' });
+  const credit = /<div class="pf-credit">.*?<\/span><\/div>/.exec(full)[0];
+  assert.ok(credit.indexOf('pf-by') < credit.indexOf('pf-date'), credit);
+  assert.ok(!full.split('class="pf-credit"')[0].includes('pf-date'), 'the date is not on the address row');
+  const dateOnly = buildHeaderHtml({ title: 'T', publishedTime: '2026-10-13T04:34:57Z' });
+  assert.ok(dateOnly.includes('pf-credit') && !dateOnly.includes('pf-by'), 'a date alone still gets its row');
+  const none = buildHeaderHtml({ title: 'T', siteName: 'The Site' });
+  assert.ok(!none.includes('pf-credit') && !none.includes('pf-source'), 'no empty rows');
 });
 
 test('content: dates format as calendar dates; a bare date is not shifted by the time zone', () => {

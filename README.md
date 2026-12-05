@@ -61,6 +61,38 @@ when there is one. Ingredient groups are only recognised on WP Recipe Maker page
 page** in **Source** to see the rest of the page. A page with several different recipes (a round-up) gets no
 recipe card, since there is no telling which one you want.
 
+### Links at the end
+
+*Header, images & links* → **List the addresses at the end** (off by default, and saved with the preset) keeps
+web addresses out of the middle of the text. Each link in the article gets a small bracketed number, like
+**[3]**, and a **Links** section at the very end of the page (below the article and below any footnotes, in
+smaller type, across the full width even with several columns) lists each address once:
+
+```
+[1]  Why we still love maps — https://example.com/maps
+[2]  https://example.org/report?id=7
+```
+
+- A number is in brackets and on the line, not raised, so it cannot be mistaken for a footnote number.
+- The same address is one entry, and every link to it shows the same number. The entry is named after the first
+  link text that says something (not "here" or "read more"); if the link's text is the address itself, only the
+  address is shown. The list is numbered in the order the links first appear.
+- Tracking parameters (`utm_…`, `fbclid`, `gclid`, `mc_cid` …) are left out of the printed address only; the
+  link still opens the original address, in the list as well as in the text.
+- Left out: links to another part of the same page, footnote numbers and their "back" links, `mailto:` /
+  `tel:` / `javascript:` links, picture links (no text to name them by), and any link inside a **Notes**,
+  **References**, **Footnotes**, **Endnotes** or **Bibliography** section, which is already a list. Links under
+  any other heading, such as "Further reading" or "Sources", are listed like all the others.
+- Tick **Number the links in the text** off for a list with no numbers in the text, if you want the
+  addresses available but the article untouched.
+- The list is rebuilt after every edit, undo and redo, so deleting a section removes its links from the list
+  and renumbers the rest. It is not part of the article you edit: the Delete tools do not touch it, and Save as
+  Markdown and the RSVP reader leave it out. (In Markdown the links stay where they were, as `[text](address)`.)
+- With the list on, a listed link does not also print its address in the text (the older **Print the address
+  after each link** option); a link that is left out of the list still does.
+- To restyle the list use Custom CSS: `#pf-links`, `.pf-links-title`, `#pf-links li`, `.pf-ref-n`, `.pf-ref-text`,
+  `.pf-ref-url`, and `a[data-pf-ref]::after` for the number in the text.
+
 ### Save as Markdown and the RSVP reader
 
 The small arrow next to **Print / Save as PDF** opens a menu with **Save as Markdown**, **RSVP reader**
@@ -101,9 +133,9 @@ long words are shown a little longer, and the time left is shown. The speed you 
 - **Element styles**: font, size, weight, style, line height, colour and extra CSS for the title, byline,
   h1–h6, paragraphs, list items, quotes, code, links, captions and table cells. **Anything left blank
   falls back to the text defaults**, and headings fall back to a sensible relative scale.
-- **Header, images & links**: choose what the title block shows, hide/greyscale/limit images, print link addresses.
-  The title block is the title and subtitle, a rule, then the site icon and address on the left with the date on the
-  right, then the site name and the author. The date comes from the page's metadata, its JSON-LD, or a
+- **Header, images & links**: choose what the title block shows, hide/greyscale/limit images, print link addresses or list them at the end.
+  The title block is the title and subtitle, a rule, then the site icon and web address, then the site name, then the author
+  on the left with the date on the right. The date comes from the page's metadata, its JSON-LD, or a
   `<time>` element, in that order. The spacing inside the title block is set by the five values in
   `HEADER_SPACING` near the top of `lib/css.js` (reload the add-on after editing), or per page with
   Custom CSS such as `.pf-by { margin-top: .4em }`.
@@ -151,6 +183,10 @@ Page content is run through DOMPurify before it is shown (no scripts, forms, fra
   the numbers in the text become superscripts (the links between the two are dropped: there is no page to
   jump around in). A note that starts with an image gets its number on a line of its own above it. Footnote
   markup on other sites is whatever Readability keeps.
+- The link list leaves out links inside a section whose heading is exactly Notes, References, Footnotes,
+  Endnotes, Bibliography, Works cited or Citations (or that has the matching ARIA role). A references list
+  under some other heading is listed like any other links. Tracking parameters are only recognised by name
+  (the common `utm_*`, `fbclid`, `gclid` family), so other referral codes stay in the printed address.
 - The recipe card needs the page's JSON-LD recipe data with ingredients and steps. Pages that only mark their
   recipe up some other way (old microdata, plain text) are shown as articles.
 - Whole-page mode keeps what is visible but can't recreate a site's own layout; article mode needs an
@@ -182,7 +218,7 @@ runs them in Firefox). The viewer can be developed without installing the extens
 injects `tests/shim.js`, a fake `browser.*` API.
 
 Layout: `background.js` (button → extract → open viewer), `content/recipe.js` and `content/extract.js` (run in the page),
-`lib/` (settings model, CSS generator, DOM operations, picker, presets, storage, Markdown and export, RSVP engine), `viewer/` (the UI),
+`lib/` (settings model, CSS generator, DOM operations, picker, presets, storage, Markdown and export, RSVP engine, link list), `viewer/` (the UI),
 `vendor/` (see `vendor/README.md`: Mozilla Readability, Apache-2.0; DOMPurify, Apache-2.0 / MPL-2.0).
 
 The article is rendered inside a shadow root so custom CSS can never break the toolbar. All generated CSS

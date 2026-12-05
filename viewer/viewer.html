@@ -171,7 +171,10 @@
               <select data-bind="text.linkStyle"><option value="underline">Underlined</option><option value="color">Blue</option><option value="plain">Plain text</option></select>
             </label>
             <label class="check"><input type="checkbox" data-bind="text.showUrls"> <span>Print the address after each link</span></label>
+            <label class="check"><input type="checkbox" data-bind="links.index"> <span>List the addresses at the end</span></label>
+            <label class="check"><input type="checkbox" data-bind="links.numbers"> <span>Number the links in the text</span></label>
           </div>
+          <p class="muted help">The list goes below the article and its footnotes, one line per address; each link in the text gets its number, like <b>[1]</b>. Links within the same page, footnotes, e-mail and picture links, and links inside a Notes or References section are left out.</p>
         </div>
       </details>
 
@@ -184,8 +187,9 @@
             <ul>
               <li>Write normal selectors: <code>h2</code>, <code>blockquote p</code>, <code>table td:first-child</code>. Your CSS is applied last and always beats the generated rules.</li>
               <li><code>#pf-page</code> is the sheet (put <code>body</code>-style rules here), <code>#pf-content</code> holds the columns.</li>
-              <li><code>.pf-header</code>, <code>.pf-top</code> (title, subtitle and the rule), <code>.pf-title</code>, <code>.pf-subtitle</code>, <code>.pf-meta</code>, <code>.pf-source</code> (icon, address and date), <code>.pf-favicon</code>, <code>.pf-url</code>, <code>.pf-date</code>, <code>.pf-site</code>, <code>.pf-by</code> for the title block.</li>
+              <li><code>.pf-header</code>, <code>.pf-top</code> (title, subtitle and the rule), <code>.pf-title</code>, <code>.pf-subtitle</code>, <code>.pf-meta</code>, <code>.pf-source</code> (icon and address), <code>.pf-credit</code> (author and date), <code>.pf-favicon</code>, <code>.pf-url</code>, <code>.pf-date</code>, <code>.pf-site</code>, <code>.pf-by</code> for the title block.</li>
               <li><code>[data-pf-span]</code> and <code>[data-pf-break]</code> are the marks made by the Span and Break tools.</li>
+              <li><code>#pf-links</code> is the list of addresses at the end (<code>.pf-links-title</code>, <code>li</code>, <code>.pf-ref-n</code>, <code>.pf-ref-text</code>, <code>.pf-ref-url</code>); it sits below <code>#pf-content</code>, not inside it. Links in the text carry <code>[data-pf-ref]</code>.</li>
               <li>Variables: <code>--pf-font</code> <code>--pf-size</code> <code>--pf-line</code> <code>--pf-color</code> <code>--pf-gap</code> <code>--pf-columns</code> <code>--pf-column-gap</code>.</li>
               <li><code>@page</code> rules (size, margin) are moved to the document so they work. <code>@media print</code> works as usual. Fonts must be installed on this computer.</li>
             </ul>

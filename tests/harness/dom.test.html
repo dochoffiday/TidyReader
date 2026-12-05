@@ -10,6 +10,7 @@ import { createPicker } from '../../lib/picker.js';
 import { hardenLinksAndImages } from '../../lib/content.js';
 import { EDITOR_CSS } from '../../lib/editor-css.js';
 import { buildCss } from '../../lib/css.js';
+import * as links from '../../lib/links.js';
 
 const { test, run } = createRunner();
 
@@ -527,6 +528,201 @@ test('spacing: an explicit margin-top in Element styles still wins', () => {
     elements: { h1: { extra: 'margin-top: 30px' } },
   });
   assert.equal(marginTop($(s.root, '#h')), 30);
+});
+
+// ---------------------------------------------------------------- links at the end
+const PAGE = 'https://site.test/post';
+const LINKS_HTML = `
+  <header class="pf-header"><h1 class="pf-title">T</h1></header>
+  <p id="p1">See <a href="https://a.test/one?utm_source=x&amp;id=7">the first</a> and <a href="https://a.test/one?id=7&amp;fbclid=z">again</a>, or <a href="https://b.test/two">here</a>.<sup role="doc-noteref">1</sup></p>
+  <p id="p2"><a href="#section">jump</a> <a href="https://site.test/post#comments">comments</a> <a href="mailto:x@y.test">mail</a>
+    <a href="tel:123">call</a> <a href="javascript:void(0)">js</a> <a href="https://c.test/pic"><img alt="pic" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="></a>
+    <a href="https://d.test/empty"></a> <a href="https://a.test/one?id=7" role="doc-noteref">1</a></p>
+  <p id="p3"><a id="last" href="https://e.test/last">Last one</a> <a href="https://e.test/plain">https://e.test/plain</a></p>
+  <h2>Notes</h2><ol><li>A note <a href="https://f.test/in-notes">cited</a> <a href="#back" role="doc-backlink">back</a></li></ol>
+  <div role="doc-footnote"><p><sup>1</sup> See <a href="https://g.test/in-footnote">the note</a>.</p></div>`;
+
+/** An article with the list element under it, like the viewer builds it. */
+function linkStage(html = LINKS_HTML, settings = { links: { index: true } }) {
+  const host = document.createElement('div');
+  document.getElementById('sandbox').append(host);
+  const shadow = host.attachShadow({ mode: 'open' });
+  shadow.innerHTML =
+    `<style>${buildCss(settings).contentCss}</style>` +
+    `<div id="pf-page"><article id="pf-content">${html}</article><section id="pf-links" hidden></section></div>`;
+  const root = shadow.querySelector('#pf-content');
+  const list = shadow.querySelector('#pf-links');
+  return { host, shadow, root, list, refresh: (on = true) => links.refreshLinkIndex(root, list, { on, pageUrl: PAGE }) };
+}
+// Firefox reports a generated string in pieces ("[" "3" "]"): put them back together.
+const pseudo = (el) => getComputedStyle(el, '::after').content.replace(/"\s+"/g, '');
+
+test('links: numbered in order of first appearance, one entry per address, noise left out', () => {
+  const { root } = stage(LINKS_HTML);
+  const entries = links.collectLinks(root, { pageUrl: PAGE });
+  assert.deepEqual(entries.map((e) => [e.n, e.display]), [
+    [1, 'https://a.test/one?id=7'],
+    [2, 'https://b.test/two'],
+    [3, 'https://e.test/last'],
+    [4, 'https://e.test/plain'],
+  ]);
+  assert.equal(entries[0].anchors.length, 2, 'the same address twice is one entry with two links');
+  assert.equal(entries[0].href, 'https://a.test/one?utm_source=x&id=7', 'the link itself keeps its full address');
+});
+
+test('links: not listed - this page\'s own anchors, mail, phone, script, picture and empty links, footnotes, a Notes section', () => {
+  const { root } = stage(LINKS_HTML);
+  const hrefs = links.collectLinks(root, { pageUrl: PAGE }).map((e) => e.display).join(' ');
+  for (const left of ['#section', 'comments', 'mailto', 'tel:', 'javascript', 'c.test', 'd.test', 'in-notes', 'in-footnote']) {
+    assert.ok(!hrefs.includes(left), left);
+  }
+  // the numbered reference that points at an address which is listed elsewhere does not add itself
+  assert.equal(links.collectLinks(root, { pageUrl: PAGE })[0].anchors.length, 2);
+});
+
+test('links: a References, Footnotes, Endnotes or Bibliography heading, or its ARIA role, keeps its links out; other headings do not', () => {
+  const under = (heading) => {
+    const { root } = stage(`<p><a href="https://a.test/x">x</a></p><h2>${heading}</h2><ul><li><a href="https://b.test/y">y</a></li></ul>`);
+    return links.collectLinks(root, { pageUrl: PAGE }).length;
+  };
+  for (const h of ['Notes', 'References', 'Footnotes', 'Endnotes', 'Bibliography', 'Works cited', 'Notes and references', 'Notes:']) assert.equal(under(h), 1, h);
+  for (const h of ['Further reading', 'Sources', 'Related stories', 'My notes on the trip']) assert.equal(under(h), 2, h);
+  const { root } = stage('<p><a href="https://a.test/x">x</a></p><section role="doc-bibliography"><ul><li><a href="https://b.test/y">y</a></li></ul></section>');
+  assert.equal(links.collectLinks(root, { pageUrl: PAGE }).length, 1, 'by role');
+});
+
+test('links: the section after a Notes section is listed again once a new heading starts', () => {
+  const { root } = stage('<h2>Notes</h2><p><a href="https://a.test/n">n</a></p><h2>Next part</h2><p><a href="https://b.test/m">m</a></p>');
+  assert.deepEqual(links.collectLinks(root, { pageUrl: PAGE }).map((e) => e.display), ['https://b.test/m']);
+});
+
+test('links: a relative address resolves against the page, and is skipped when the page is not known', () => {
+  const { root } = stage('<p><a href="/about">About</a> <a href="/about#team">Team</a></p>');
+  assert.deepEqual(links.collectLinks(root, { pageUrl: PAGE }).map((e) => e.display), ['https://site.test/about', 'https://site.test/about#team']);
+  assert.equal(links.collectLinks(root, {}).length, 0);
+});
+
+test('links: the label is the first text that says something; a bare address needs none', () => {
+  const { root } = stage(LINKS_HTML);
+  const [first, second, third, fourth] = links.collectLinks(root, { pageUrl: PAGE });
+  assert.equal(first.label, 'the first');
+  assert.equal(second.label, 'here', 'only a vague text exists');
+  assert.equal(third.label, 'Last one');
+  assert.equal(fourth.label, '', 'the text is the address');
+});
+
+test('links: refresh numbers the links and fills the list; turning it off clears both', () => {
+  const s = linkStage();
+  const entries = s.refresh(true);
+  assert.equal(entries.length, 4);
+  assert.equal(s.list.hidden, false);
+  assert.deepEqual([...s.root.querySelectorAll('[data-pf-ref]')].map((a) => a.dataset.pfRef), ['1', '1', '2', '3', '4']);
+  const items = [...s.list.querySelectorAll('li')].map((li) => li.textContent.replace(/\s+/g, ' ').trim());
+  assert.deepEqual(items, [
+    '[1] the first — https://a.test/one?id=7',
+    '[2] here — https://b.test/two',
+    '[3] Last one — https://e.test/last',
+    '[4] https://e.test/plain',
+  ]);
+  assert.equal(s.list.querySelector('.pf-links-title').textContent, 'Links');
+  assert.equal(s.list.querySelector('a').getAttribute('href'), 'https://a.test/one?utm_source=x&id=7', 'it opens the real address');
+
+  s.refresh(false);
+  assert.equal(s.root.querySelectorAll('[data-pf-ref]').length, 0);
+  assert.equal(s.list.children.length, 0);
+  assert.equal(s.list.hidden, true);
+});
+
+test('links: refresh after an edit renumbers; with no links left the list goes away', () => {
+  const s = linkStage();
+  s.refresh(true);
+  ops.removeElements(s.root, [$(s.root, '#p1')]);
+  s.refresh(true);
+  assert.deepEqual([...s.list.querySelectorAll('.pf-ref-n')].map((n) => n.textContent), ['[1]', '[2]']);
+  assert.equal($(s.root, '#last').dataset.pfRef, '1');
+  ops.removeElements(s.root, [$(s.root, '#p3'), $(s.root, '#p2')]);
+  s.refresh(true);
+  assert.equal(s.list.hidden, true, 'nothing left to list');
+});
+
+test('links: the numbers never reach the undo history, whatever the order of events', () => {
+  const s = linkStage();
+  const before = ops.serialize(s.root);
+  s.refresh(true);
+  assert.ok(s.root.querySelector('[data-pf-ref]'));
+  assert.equal(ops.serialize(s.root), before);
+  assert.ok(!ops.serialize(s.root).includes('data-pf-ref'));
+});
+
+test('links: text from the page is shown as text, never as markup, and only http(s) addresses become links', () => {
+  const { root, list } = linkStage('<p><a href="https://a.test/x">&lt;img src=x onerror=alert(1)&gt; &lt;b&gt;bold&lt;/b&gt;</a></p>');
+  links.refreshLinkIndex(root, list, { on: true, pageUrl: PAGE });
+  assert.equal(list.querySelectorAll('img, b, script').length, 0);
+  assert.ok(list.querySelector('.pf-ref-text').textContent.startsWith('<img src=x'));
+  for (const a of list.querySelectorAll('a')) {
+    assert.ok(/^https?:\/\//.test(a.getAttribute('href')));
+    assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
+    assert.equal(a.getAttribute('target'), '_blank');
+  }
+});
+
+test('links: the number shows after the link in brackets; the list sits below the article, full width', () => {
+  const s = linkStage(LINKS_HTML, { links: { index: true }, columns: { count: 2 } });
+  s.refresh(true);
+  assert.equal(pseudo($(s.root, '#last')), '"[3]"');
+  const sheet = s.shadow.querySelector('#pf-page').getBoundingClientRect();
+  const rootBox = s.root.getBoundingClientRect();
+  const listBox = s.list.getBoundingClientRect();
+  assert.ok(listBox.top >= rootBox.bottom - 1, 'below the article, after its footnotes');
+  assert.ok(Math.abs(listBox.width - rootBox.width) < 2, 'one full-width block under the columns, not squeezed into one');
+  assert.ok(listBox.right <= sheet.right);
+  assert.equal(getComputedStyle(s.list.querySelector('.pf-links-title')).display, 'block');
+  assert.ok(parseFloat(getComputedStyle(s.list).fontSize) < parseFloat(getComputedStyle(s.root).fontSize), 'smaller type');
+});
+
+test('links: "no numbers in the text" shows the list only', () => {
+  const s = linkStage(LINKS_HTML, { links: { index: true, numbers: false } });
+  s.refresh(true);
+  assert.equal(pseudo($(s.root, '#last')), 'none');
+  assert.equal(getComputedStyle(s.list.querySelector('.pf-ref-n')).display, 'none');
+});
+
+test('links: off, a link looks as it did and the list takes no room', () => {
+  const s = linkStage(LINKS_HTML, {});
+  s.refresh(false);
+  assert.equal(pseudo($(s.root, '#last')), 'none');
+  assert.equal(s.list.getBoundingClientRect().height, 0);
+});
+
+test('links: a very long address wraps inside the sheet instead of running off it', () => {
+  const long = 'https://long.test/' + 'segment-'.repeat(40) + '/end';
+  const s = linkStage(`<p><a href="${long}">Long one</a></p>`);
+  s.refresh(true);
+  const sheet = s.shadow.querySelector('#pf-page').getBoundingClientRect();
+  const link = s.list.querySelector('.pf-ref-url').getBoundingClientRect();
+  assert.ok(link.right <= sheet.right + 1, 'inside the sheet');
+  assert.ok(link.height > parseFloat(getComputedStyle(s.list).fontSize) * 2, 'on several lines');
+});
+
+test('links: "print the address after each link" skips the links that are in the list, not the ones that are left out', () => {
+  const s = linkStage(LINKS_HTML, { links: { index: true }, text: { showUrls: true } });
+  s.refresh(true);
+  assert.equal(pseudo($(s.root, '#last')), '"[3]"', 'a listed link shows its number, not its address');
+  const noted = [...s.root.querySelectorAll('a')].find((a) => a.getAttribute('href') === 'https://f.test/in-notes');
+  assert.equal(pseudo(noted), '" (https://f.test/in-notes)"', 'a link in the Notes section still prints its address');
+});
+
+test('links: while editing, a click on the list neither deletes anything nor opens the address', () => {
+  const s = linkStage();
+  const state = { mode: 'delete', changes: [] };
+  const picker = createPicker({ shadow: s.shadow, root: s.root, getMode: () => state.mode, onChange: (k) => state.changes.push(k), onSelection() {}, onInfo() {} });
+  s.refresh(true);
+  const before = ops.serialize(s.root);
+  const e = mouse('click', s.list.querySelector('a'));
+  assert.ok(e.defaultPrevented, 'the page does not open');
+  assert.equal(state.changes.length, 0);
+  assert.equal(ops.serialize(s.root), before);
+  picker.destroy();
 });
 
 await run();

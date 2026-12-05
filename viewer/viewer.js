@@ -15,6 +15,7 @@ import {
 } from '../lib/content.js';
 import { QUICK_REMOVE, removeBySelector, serialize } from '../lib/dom-ops.js';
 import { History } from '../lib/history.js';
+import { refreshLinkIndex } from '../lib/links.js';
 import { MODES, createPicker } from '../lib/picker.js';
 import { EDITOR_CSS } from '../lib/editor-css.js';
 import { addImported, findPreset, isBuiltin, listPresets, makePreset, parseImport, serializeExport, uniqueName } from '../lib/presets.js';
@@ -47,6 +48,7 @@ const S = {
 const history = new History(100);
 let shadow;
 let root;
+let linksEl; // the "Links at the end" list: outside the editable article, rebuilt from it (lib/links.js)
 let picker;
 let sidebar;
 let prefsPanel;
@@ -137,10 +139,11 @@ function buildStage() {
   shadow = $('#host').attachShadow({ mode: 'open' });
   shadow.innerHTML =
     '<style id="pf-css"></style><style id="pf-editor"></style>' +
-    '<div id="pf-page"><article id="pf-content"></article></div>';
+    '<div id="pf-page"><article id="pf-content"></article><section id="pf-links" aria-label="Links" hidden></section></div>';
   cssEl = shadow.querySelector('#pf-css');
   shadow.querySelector('#pf-editor').textContent = EDITOR_CSS;
   root = shadow.querySelector('#pf-content');
+  linksEl = shadow.querySelector('#pf-links');
 
   const page = shadow.querySelector('#pf-page');
   page.lang = S.job.lang || 'en'; // hyphenation needs a language
@@ -166,6 +169,12 @@ function applyStyles() {
   pageCssEl.textContent = pageCss;
 }
 
+/** Numbers the links in the article and rebuilds the list below it: after anything that changes the article or the setting. */
+function refreshLinks() {
+  const on = Boolean(S.settings && S.settings.links && S.settings.links.index);
+  refreshLinkIndex(root, linksEl, { on, pageUrl: S.job.url });
+}
+
 function loadSource(source, { replaceHistory = false } = {}) {
   const built = buildContent(S.job, source, sanitize);
   if (!built) return;
@@ -178,11 +187,13 @@ function loadSource(source, { replaceHistory = false } = {}) {
   else history.push(snapshot);
   $('#source').value = S.source;
   picker.reset();
+  refreshLinks();
   updateHistoryButtons();
 }
 
 function commit() {
   history.push({ html: serialize(root), source: S.source });
+  refreshLinks();
   updateHistoryButtons();
 }
 
@@ -193,6 +204,7 @@ function restoreSnapshot(snapshot) {
   S.source = snapshot.source;
   $('#source').value = S.source;
   picker.reset();
+  refreshLinks();
   updateHistoryButtons();
 }
 
@@ -462,6 +474,7 @@ function wireSidebarChrome() {
 let saveTimer;
 function onSettingsChanged() {
   applyStyles();
+  refreshLinks(); // the "Links at the end" switch, or a different preset
   refreshPresetUi();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => store.saveWorking({ baseId: S.baseId, settings: normalizeSettings(S.settings) }), 300);

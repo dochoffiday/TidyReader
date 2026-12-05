@@ -167,27 +167,29 @@ try:
         driver.save_screenshot(str(OUT / "viewer-default.png"))
         return f"{len(text)} chars"
 
-    @step("header layout: title, rule, [icon address ... date], site name, author")
+    @step("header layout: title, rule, [icon address], site name, [author ... date]")
     def _():
         r = driver.execute_script(
             """
             const root = document.getElementById('host').shadowRoot.getElementById('pf-content');
             const box = (sel) => { const el = root.querySelector(sel); if (!el) return null; const b = el.getBoundingClientRect(); return {l: b.left, r: b.right, t: b.top, b: b.bottom}; };
             return {title: box('.pf-title'), source: box('.pf-source'), icon: box('.pf-favicon'), url: box('.pf-url'),
-                    date: box('.pf-date'), site: box('.pf-site'), by: box('.pf-by'),
+                    date: box('.pf-date'), site: box('.pf-site'), by: box('.pf-by'), credit: box('.pf-credit'),
                     rule: getComputedStyle(root.querySelector('.pf-top')).borderBottomWidth,
                     dateText: root.querySelector('.pf-date') && root.querySelector('.pf-date').textContent};
             """
         )
-        for part in ("title", "source", "icon", "url", "date", "site", "by"):
+        for part in ("title", "source", "icon", "url", "date", "site", "by", "credit"):
             assert r[part], f"{part} missing: {r}"
         assert r["rule"] == "1px", r["rule"]
-        assert r["title"]["b"] <= r["source"]["t"] + 1, "address row sits under the title"
+        assert r["title"]["b"] <= r["source"]["t"] + 1, "the address row sits under the title"
         assert r["icon"]["r"] <= r["url"]["l"] + 1, "icon is left of the address"
-        assert r["url"]["r"] < r["date"]["l"], "date is to the right of the address"
-        assert abs(r["date"]["r"] - r["source"]["r"]) <= 1, "date is flush right"
-        assert abs((r["date"]["t"] + r["date"]["b"]) - (r["url"]["t"] + r["url"]["b"])) <= 6, "date shares the address line"
-        assert r["site"]["t"] >= r["source"]["b"] - 1 and r["by"]["t"] >= r["site"]["b"] - 1, "site name, then author, below"
+        assert r["site"]["t"] >= r["source"]["b"] - 1, "site name is below the address row"
+        assert r["credit"]["t"] >= r["site"]["b"] - 1, "the author row is below the site name"
+        assert r["by"]["l"] <= r["credit"]["l"] + 1, "author is flush left"
+        assert r["by"]["r"] < r["date"]["l"], "date is to the right of the author"
+        assert abs(r["date"]["r"] - r["credit"]["r"]) <= 1, "date is flush right"
+        assert abs((r["date"]["t"] + r["date"]["b"]) - (r["by"]["t"] + r["by"]["b"])) <= 6, "date shares the author's line"
         assert "2026" in r["dateText"], r["dateText"]
 
     @step("toolbar: [Delete, arrow] then [Select, Span, Break, Browse]; Select is the default")
@@ -685,6 +687,92 @@ try:
         pick_preset("builtin:two-column")
         time.sleep(0.4)
         driver.save_screenshot(str(OUT / "viewer-two-column.png"))
+
+    # ------------------------------------------------------------------ 5. links at the end
+    # The "Whole page" source of the fixture has real links (the menu, the related stories): 7 addresses.
+    def links_state():
+        return driver.execute_script(
+            """
+            const sr = document.getElementById('host').shadowRoot;
+            const list = sr.getElementById('pf-links'), root = sr.getElementById('pf-content');
+            return {hidden: list.hidden,
+                    items: [...list.querySelectorAll('li')].map((li) => li.textContent.replace(/\\s+/g, ' ').trim()),
+                    numbered: root.querySelectorAll('[data-pf-ref]').length,
+                    below: list.getBoundingClientRect().top >= root.getBoundingClientRect().bottom - 1,
+                    mark: (() => { const a = root.querySelector('[data-pf-ref]'); return a ? getComputedStyle(a, '::after').content.replace(/"\\s+"/g, '') : null; })()};
+            """
+        )
+
+    def set_check(bind, value):
+        driver.execute_script(
+            "const c = document.querySelector(`[data-bind=\"${arguments[0]}\"]`); c.checked = arguments[1]; c.dispatchEvent(new Event('input', {bubbles: true}));",
+            bind,
+            value,
+        )
+
+    def pick_source(source):
+        driver.execute_script("const s = document.getElementById('source'); s.value = arguments[0]; s.dispatchEvent(new Event('change'));", source)
+
+    @step("links at the end: switching it on numbers the links and lists each address below the article")
+    def _():
+        pick_preset("builtin:default")
+        pick_source("page")
+        before = links_state()
+        assert before["hidden"] and not before["items"] and before["numbered"] == 0, before
+        set_check("links.index", True)
+        after = links_state()
+        assert len(after["items"]) == 7, after
+        assert after["items"][0].startswith("[1]") and after["items"][0].endswith("localhost:5173"), after["items"][0]
+        assert any("Why we still love maps" in i and i.endswith("/c") for i in after["items"]), after["items"]
+        assert after["numbered"] == 7 and after["mark"] == '"[1]"', after
+        assert not after["hidden"] and after["below"], after
+        assert driver.execute_script("return document.getElementById('preset-state').textContent").startswith("Unsaved"), "it is part of the preset"
+        driver.save_screenshot(str(OUT / "viewer-links.png"))
+        driver.execute_script("document.getElementById('host').shadowRoot.getElementById('pf-links').scrollIntoView({block: 'center'})")
+        driver.save_screenshot(str(OUT / "viewer-links-list.png"))
+        return f"{len(after['items'])} addresses"
+
+    @step("links at the end: deleting renumbers the list, undo and redo bring it back, and the history never holds the numbers")
+    def _():
+        driver.execute_script(
+            "const i = document.getElementById('selector'); i.value = 'a[href$=\"/world\"]'; document.getElementById('selector-form').dispatchEvent(new Event('submit', {cancelable: true}));"
+        )
+        gone = links_state()
+        assert len(gone["items"]) == 6 and not any(i.endswith("/world") for i in gone["items"]), gone["items"]
+        assert [i.split(" ")[0] for i in gone["items"]] == [f"[{n}]" for n in range(1, 7)], gone["items"]
+        driver.execute_script("document.getElementById('undo').click()")
+        back = links_state()
+        assert len(back["items"]) == 7 and any(i.endswith("/world") for i in back["items"]), back["items"]
+        driver.execute_script("document.getElementById('redo').click()")
+        assert len(links_state()["items"]) == 6
+        driver.execute_script("document.getElementById('undo').click()")
+        html = driver.execute_script("return document.getElementById('host').shadowRoot.getElementById('pf-content').innerHTML")
+        assert html.count("data-pf-ref") == 7, "the live article carries the numbers"
+        assert len(links_state()["items"]) == 7, "undone again: all seven are listed"
+
+    @step("links at the end: printed to PDF the list is last, below the article, and the numbers are in the text")
+    def _():
+        path = print_pdf("links")
+        n, size, pages = pdf_info(path)
+        text = "\n".join(pages)
+        assert "Links" in text and "[1]" in text and "[7]" in text, text[-600:]
+        assert text.rfind("Links") > text.find("What comes next"), "the list comes after the article"
+        assert "localhost:5173/world" in text.replace("\n", "")
+        return f"{n} pages"
+
+    @step("links at the end: the list only, no numbers in the text; and off again leaves nothing behind")
+    def _():
+        set_check("links.numbers", False)
+        only = links_state()
+        assert only["mark"] in ("none", "normal") and len(only["items"]) == 7, only
+        number = driver.execute_script("return getComputedStyle(document.getElementById('host').shadowRoot.querySelector('#pf-links .pf-ref-n')).display")
+        assert number == "none", f"no numbers in the list either: {number}"
+        set_check("links.numbers", True)
+        set_check("links.index", False)
+        off = links_state()
+        assert off["hidden"] and not off["items"] and off["numbered"] == 0, off
+        pick_source("article")
+        pick_preset("builtin:default")
 
 finally:
     try:

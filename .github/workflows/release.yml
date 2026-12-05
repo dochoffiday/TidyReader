@@ -5,6 +5,8 @@
 #   WEB_EXT_API_KEY      the "JWT issuer" (key) from https://addons.mozilla.org/developers/addon/api/key/
 #   WEB_EXT_API_SECRET   the "JWT secret" from the same page
 # (AMO_JWT_ISSUER and AMO_JWT_SECRET are accepted as alternative names.)
+# Spaces and line breaks around a secret are removed; a wrong or swapped value is reported in the log without
+# printing it.
 #
 # To release: raise "version" in manifest.json and package.json, commit, then
 #   git tag v0.1.2 && git push origin v0.1.2
@@ -26,15 +28,37 @@ jobs:
       - uses: actions/checkout@v4
 
       # GitHub gives a step an empty string, not an error, when a secret is missing or spelled differently.
-      - name: The Mozilla credentials must be set
+      # A pasted secret often carries a space or a newline at either end, and Mozilla then answers "Error decoding
+      # signature". Neither the key nor the secret ever contains whitespace, so it is removed here, once, and the
+      # cleaned values are handed to the later steps. Nothing secret is printed: only lengths and yes/no answers.
+      - name: Check and tidy the Mozilla credentials
         env:
-          AMO_KEY: ${{ secrets.WEB_EXT_API_KEY || secrets.AMO_JWT_ISSUER }}
-          AMO_SECRET: ${{ secrets.WEB_EXT_API_SECRET || secrets.AMO_JWT_SECRET }}
+          RAW_KEY: ${{ secrets.WEB_EXT_API_KEY || secrets.AMO_JWT_ISSUER }}
+          RAW_SECRET: ${{ secrets.WEB_EXT_API_SECRET || secrets.AMO_JWT_SECRET }}
         run: |
-          if [ -z "$AMO_KEY" ] || [ -z "$AMO_SECRET" ]; then
+          key=$(printf '%s' "$RAW_KEY" | tr -d '[:space:]')
+          secret=$(printf '%s' "$RAW_SECRET" | tr -d '[:space:]')
+          if [ -z "$key" ] || [ -z "$secret" ]; then
             echo "::error::WEB_EXT_API_KEY and/or WEB_EXT_API_SECRET is empty or missing. Add both under Settings > Secrets and variables > Actions > Secrets > New repository secret, spelled exactly like that."
             exit 1
           fi
+          echo "::add-mask::$key"
+          echo "::add-mask::$secret"
+          if [ "$RAW_KEY" != "$key" ] || [ "$RAW_SECRET" != "$secret" ]; then
+            echo "::warning::A secret had spaces or line breaks around it. They were removed for this run; save the secret again without them."
+          fi
+          is_hex=no; [[ "$secret" =~ ^[0-9a-fA-F]+$ ]] && is_hex=yes
+          starts_user=no; [ "${key#user:}" != "$key" ] && starts_user=yes
+          echo "issuer: ${#key} characters, starts with user: $starts_user"
+          echo "secret: ${#secret} characters, hexadecimal only: $is_hex"
+          if [ "$starts_user" = no ]; then
+            echo "::warning::WEB_EXT_API_KEY should be the JWT issuer, which looks like user:12345678:123. It does not start with user:, so the two secrets may be swapped or the wrong value was copied."
+          fi
+          if [ "${secret#user:}" != "$secret" ]; then
+            echo "::warning::WEB_EXT_API_SECRET starts with user:, which is the shape of the issuer. The two secrets look swapped."
+          fi
+          echo "WEB_EXT_API_KEY=$key" >> "$GITHUB_ENV"
+          echo "WEB_EXT_API_SECRET=$secret" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
@@ -58,11 +82,9 @@ jobs:
       - name: Lint
         run: npx --yes web-ext lint --source-dir . --ignore-files "tests/**" "node_modules/**" "package*.json" "README.md"
 
-      # web-ext reads the key and secret from WEB_EXT_API_KEY / WEB_EXT_API_SECRET, so they never appear on the command line.
+      # web-ext reads the key and secret from WEB_EXT_API_KEY / WEB_EXT_API_SECRET, so they never appear on the
+      # command line. They come from the tidy-up step above (through GITHUB_ENV), not straight from the secrets.
       - name: Sign with Mozilla (unlisted)
-        env:
-          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY || secrets.AMO_JWT_ISSUER }}
-          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET || secrets.AMO_JWT_SECRET }}
         run: >
           npx --yes web-ext sign
           --source-dir .

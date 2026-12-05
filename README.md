@@ -198,6 +198,11 @@ One-time setup: create an API key at <https://addons.mozilla.org/developers/addo
 `WEB_EXT_API_SECRET` (the secret), the names `web-ext` itself uses
 (GitHub: *Settings → Secrets and variables → Actions → Secrets*; `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` also work).
 Never commit them. If a run says the key is zero-length, a secret is missing, empty or spelled differently.
+If a run fails at the signing step with *Unauthorized* / *Error decoding signature*, Mozilla did not accept the key
+and secret: the secret was copied wrongly, belongs to a different key, or the key was regenerated on Mozilla's
+page (which invalidates the old secret). Copy both values from that page again and save them over the old
+ones. The workflow strips spaces and line breaks around them, and its log says how long each value is and
+whether they look swapped (the issuer starts with `user:`), without printing them.
 
 Each release: raise `version` in `manifest.json` and `package.json` (Mozilla refuses a version it has already
 signed), commit, then
@@ -208,7 +213,11 @@ git push origin v0.1.2
 ```
 
 The workflow runs the tests and lint, checks that the tag matches both version numbers, signs, and creates the
-release. Download the `.xpi` from it and install it with *Add-ons → ⚙ → Install Add-on From File…*. Firefox does
+release.
+A run always uses the workflow file as it was at the tagged commit. After fixing the workflow or the secrets
+because a run failed *before* signing succeeded (Mozilla has not seen the version, and no release exists), move the
+tag to the new commit: `git tag -d v0.1.4`, `git push origin :refs/tags/v0.1.4`, `git tag v0.1.4`,
+`git push origin v0.1.4`. If Mozilla did accept the upload, raise the version instead. Download the `.xpi` from it and install it with *Add-ons → ⚙ → Install Add-on From File…*. Firefox does
 not update the add-on by itself (that needs an `update_url` and a public place to host an `updates.json`).
 Signing by hand works too: `npx web-ext sign --channel unlisted --source-dir . --artifacts-dir dist` with
 `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` set. The workflow has not been run against GitHub or Mozilla yet.

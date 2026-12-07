@@ -20,6 +20,9 @@ import time
 import traceback
 
 from selenium import webdriver
+from selenium.webdriver.common.action_chains import ActionChains
+from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.common.print_page_options import PrintOptions
 from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.support.ui import WebDriverWait
@@ -192,7 +195,7 @@ try:
         assert abs((r["date"]["t"] + r["date"]["b"]) - (r["by"]["t"] + r["by"]["b"])) <= 6, "date shares the author's line"
         assert "2026" in r["dateText"], r["dateText"]
 
-    @step("toolbar: [Delete, arrow] then [Select, Span, Break, Browse]; Select is the default")
+    @step("toolbar: [Delete, arrow] then [Select, Edit, Span, Break, Browse]; Select is the default")
     def _():
         r = driver.execute_script(
             """
@@ -232,7 +235,7 @@ try:
             return out;
             """
         )
-        assert r["order"] == ["Delete", "Select", "Span", "Break", "Browse"], r["order"]
+        assert r["order"] == ["Delete", "Select", "Edit", "Span", "Break", "Browse"], r["order"]
         g = r["groups"]
         assert g["separate"] and g["bordered"] and g["deleteGroupHasCaret"], f"Delete and its arrow are their own group: {g}"
         assert g["deleteFirst"] and g["gap"] >= 4, f"the Delete group sits left of, and apart from, the other tools: {g}"
@@ -343,7 +346,7 @@ try:
             """
         )
         assert r["count"] == "2 selected" and r["enabled"], r
-        assert r["items"] == ["Delete", "Wrap in quote", "Remove quote"], r["items"]
+        assert r["items"] == ["Delete", "Wrap in quote", "Remove quote", "Edit HTML…"], r["items"]
         assert r["escapeKeepsSelection"], "Escape closes the menu without clearing the selection"
         w = r["wrapped"]
         assert w["added"] >= 1 and w["inQuotes"] and w["textSame"], w
@@ -773,6 +776,178 @@ try:
         assert off["hidden"] and not off["items"] and off["numbered"] == 0, off
         pick_source("article")
         pick_preset("builtin:default")
+
+    # ------------------------------------------------------------------ 6. editing text and HTML
+    # Real key presses and mouse clicks, because contenteditable behaviour is the browser's own.
+    def js(script, *args):
+        return driver.execute_script("const sr = document.getElementById('host').shadowRoot, root = sr.getElementById('pf-content');" + script, *args)
+
+    def para(start):
+        return js("return [...root.querySelectorAll('p')].find((p) => p.textContent.startsWith(arguments[0]))", start)
+
+    def keys(*actions):
+        chain = ActionChains(driver)
+        chain.send_keys(*actions).perform()
+
+    def chord(modifier, key):
+        ActionChains(driver).key_down(modifier).send_keys(key).key_up(modifier).perform()
+
+    def article_text():
+        return js("return root.textContent").replace(" ", " ")  # Firefox keeps a leading space as a non-breaking one
+
+    def paragraphs():
+        return js("return root.querySelectorAll('p').length")
+
+    @step("edit tool: typing, Enter, Backspace and Delete change the text; no block is deleted by a key")
+    def _():
+        driver.execute_script("document.getElementById('restore').click(); document.querySelector('#modes button[data-mode=\"edit\"]').click();")
+        assert js("return [root.getAttribute('contenteditable'), sr.getElementById('pf-page').getAttribute('data-pf-tool')]") == ["true", "edit"]
+        before = paragraphs()
+        p = para("For two decades")
+        driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", p)
+        ActionChains(driver).click(p).perform()
+        keys(Keys.END)
+        keys(" Typed WORDS here")
+        keys(Keys.BACKSPACE, Keys.BACKSPACE, Keys.BACKSPACE, Keys.BACKSPACE)
+        assert "Typed WORDS" in article_text() and "WORDS here" not in article_text(), article_text()[:600]
+        keys(Keys.ENTER)
+        keys("A brand new paragraph")
+        made = js("return [...root.querySelectorAll('p')].filter((e) => e.textContent.startsWith('A brand new paragraph')).length")
+        assert made == 1 and paragraphs() == before + 1, (made, before, paragraphs())
+        keys(Keys.HOME, Keys.DELETE)
+        assert " brand new paragraph" in article_text() and "A brand new" not in article_text(), "Delete removed the first character"
+        assert paragraphs() == before + 1, "and no block"
+        driver.save_screenshot(str(OUT / "viewer-editing.png"))
+        return f"{before} -> {paragraphs()} paragraphs"
+
+    @step("edit tool: Ctrl+Z undoes typing; the Undo and Redo buttons step through recorded typing")
+    def _():
+        time.sleep(1.4)  # the pause that records an undo step
+        keys(" MARKER")
+        assert "MARKER" in article_text()
+        chord(Keys.CONTROL, "z")
+        assert "MARKER" not in article_text() and "brand new paragraph" in article_text(), "native undo, not a page-level step"
+        time.sleep(1.4)
+        assert not driver.execute_script("return document.getElementById('undo').disabled")
+        driver.execute_script("document.getElementById('undo').focus(); document.getElementById('undo').click()")
+        steps = 1
+        while "Typed WORDS" in article_text() and steps < 8:
+            driver.execute_script("document.getElementById('undo').click()")
+            steps += 1
+        assert "Typed WORDS" not in article_text() and "brand new paragraph" not in article_text(), "all typing undone"
+        for _i in range(steps):
+            driver.execute_script("document.getElementById('redo').click()")
+        assert "Typed WORDS" in article_text() and "brand new paragraph" in article_text(), "and redone"
+        assert js("return root.getAttribute('contenteditable')") == "true", "still editing after undo and redo"
+        # the browser's own undo must not scramble an article that was just replaced by Undo
+        snapshot = article_text()
+        ActionChains(driver).click(para("For two decades")).perform()
+        chord(Keys.CONTROL, "z")
+        assert article_text() == snapshot, "Ctrl+Z right after Undo/Redo changes nothing"
+        return f"{steps} step(s)"
+
+    @step("edit tool: paste inserts plain text only")
+    def _():
+        driver.execute_script("const i = document.getElementById('selector'); i.value = 'PASTED<b>bold</b>'; i.focus(); i.select();")
+        chord(Keys.CONTROL, "c")
+        driver.execute_script("document.getElementById('selector').value = ''")
+        p = para("For two decades")
+        ActionChains(driver).click(p).perform()
+        bold = js("return root.querySelectorAll('b').length")
+        chord(Keys.CONTROL, "v")
+        assert "PASTED<b>bold</b>" in article_text(), "the markup is text, not markup"
+        assert js("return root.querySelectorAll('b').length") == bold
+
+    @step("edit tool: a new title is used for the PDF file name, the typed text prints, Esc leaves the tool")
+    def _():
+        title = js("return root.querySelector('.pf-title')")
+        driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", title)
+        ActionChains(driver).click(title).perform()
+        keys(Keys.END)
+        keys(" Revised")
+        driver.execute_script("window.dispatchEvent(new Event('beforeprint'))")
+        assert driver.title.endswith("Revised"), driver.title
+        path = print_pdf("edited")
+        n, size, pages = pdf_info(path)
+        text = "\n".join(pages)
+        assert "Revised" in text and "brand new paragraph" in text, text[:500]
+        keys(Keys.ESCAPE)
+        left = js("return root.hasAttribute('contenteditable')")
+        checked = driver.execute_script("return document.querySelector('#modes button[data-mode][aria-checked=true]').dataset.mode")
+        assert not left and checked == "select", (left, checked)
+
+    @step("edit tool: a pause records a step without moving the text cursor, also with the link list on")
+    def _():
+        pick_source("page")
+        set_check("links.index", True)
+        try:
+            driver.execute_script("document.querySelector('#modes button[data-mode=\"edit\"]').click()")
+            p = para("Three pressures")
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", p)
+            ActionChains(driver).click(p).perform()
+            keys("abc")
+            time.sleep(1.4)
+            keys("def")
+            assert "abcdef" in article_text(), "the cursor stayed where it was"
+            # typing inside a link renames its entry in the list after the pause, and the click does not follow it
+            link = js("return [...root.querySelectorAll('a')].find((a) => a.textContent === 'Why we still love maps')")
+            driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", link)
+            tabs = len(driver.window_handles)
+            ActionChains(driver).click(link).perform()
+            keys("QQ")
+            time.sleep(1.4)
+            items = links_state()["items"]
+            assert any("QQ" in i and i.endswith("/c") for i in items), items
+            assert len(driver.window_handles) == tabs, "clicking the link did not open it"
+        finally:
+            driver.execute_script("document.querySelector('#modes button[data-mode=\"select\"]').click()")
+            set_check("links.index", False)
+            pick_source("article")
+
+    def pick_block(element):
+        driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", element)
+        ActionChains(driver).click(element).perform()
+
+    def open_html_editor():
+        driver.execute_script("document.getElementById('sel-actions').click()")
+        driver.execute_script("document.querySelector('#selbar .menu [data-id=\"html\"]').click()")
+        return driver.execute_script("const d = document.getElementById('html-dialog'); return d.open ? document.getElementById('html-text').value : null")
+
+    @step("edit HTML: the selected block opens as HTML, Ctrl+Enter applies it sanitised, Undo restores it")
+    def _():
+        driver.execute_script("document.getElementById('restore').click()")
+        pick_block(para("Three pressures"))
+        shown = open_html_editor()
+        assert shown and shown.startswith("<p>Three pressures") and "pf-sel" not in shown, shown
+        driver.save_screenshot(str(OUT / "viewer-edit-html.png"))
+        driver.execute_script("document.getElementById('html-apply').focus()")
+        keys(Keys.DELETE)
+        assert para("Three pressures") is not None, "a key pressed in the dialog does not delete the selection"
+        box = driver.find_element(By.ID, "html-text")
+        box.clear()
+        box.send_keys('<h3 style="color: rgb(1, 2, 3)" onclick="alert(1)">Rewritten heading</h3><p>Rewritten body.</p>')
+        chord(Keys.CONTROL, Keys.ENTER)
+        r = js("const h = [...root.querySelectorAll('h3')].find((e) => e.textContent === 'Rewritten heading'); return h && [h.getAttribute('style'), h.hasAttribute('onclick'), h.nextElementSibling.textContent]")
+        assert r == ["color: rgb(1, 2, 3)", False, "Rewritten body."], r
+        assert "Three pressures" not in article_text()
+        toast = driver.execute_script("return document.getElementById('toast').textContent")
+        assert "onclick" in toast, toast
+        assert driver.execute_script("return !document.getElementById('html-dialog').open")
+        driver.execute_script("document.getElementById('undo').click()")
+        assert "Three pressures" in article_text() and "Rewritten" not in article_text()
+
+    @step("edit HTML: Esc cancels, and blocks that are apart are refused")
+    def _():
+        pick_block(para("Three pressures"))
+        before = article_text()
+        assert open_html_editor() is not None
+        driver.find_element(By.ID, "html-text").send_keys("junk")
+        keys(Keys.ESCAPE)
+        assert driver.execute_script("return !document.getElementById('html-dialog').open") and article_text() == before
+        pick_block(para("For two decades"))
+        assert open_html_editor() is None, "two blocks that are apart"
+        assert "next to each other" in driver.execute_script("return document.getElementById('toast').textContent")
+        driver.execute_script("document.getElementById('sel-clear').click(); document.getElementById('restore').click()")
 
 finally:
     try:

@@ -29,7 +29,8 @@ A new tab opens with the cleaned page. Everything is undoable (**Ctrl+Z**, **Ctr
 | Tool | What a click does | Shortcut while on another tool |
 |------|-------------------|-------------------------------|
 | **Delete** (its own group, far left) | deletes the highlighted element. The small arrow on its right switches it to **Section** (a heading and everything under it, up to the next heading of the same or higher level) or **To end** (the element and everything after it: comments, footers…) | hold **Alt** for section, **Ctrl** for to end |
-| **Select** (the default) | adds the block to a selection; **Shift**-click selects a range. Then use **Actions** (next to the tools, top left) to delete the selection or wrap it in a quote | hold **Shift** |
+| **Select** (the default) | adds the block to a selection; **Shift**-click selects a range. Then use **Actions** (next to the tools, top left) to delete the selection, wrap it in a quote or edit its HTML | hold **Shift** |
+| **Edit** | puts a text cursor where you click, so you can type (see *Editing text and HTML*) | |
 | **Span** | makes an element span all columns (tables, wide images) | |
 | **Break** | forces a page break before it; click again for a column break, again to clear | |
 | **Browse** | turns editing off so links work | |
@@ -42,12 +43,38 @@ A new tab opens with the cleaned page. Everything is undoable (**Ctrl+Z**, **Ctr
   that are apart each get their own quote, and nothing is moved. Selecting a list item quotes the whole
   list, and a table cell the whole table. Style it with the **Quote** row in *Element styles*.
 - **Remove quote** takes the selected blocks out of the quote around them.
+- **Edit HTML…** opens the HTML of the selected block (see below).
 
 The mouse pointer becomes an arrow with a small trash can whenever a click will delete (Delete, Section,
 To end, including when Alt or Ctrl switches to them). While hovering, **↑ / ↓** widen or narrow what is highlighted. **Remove all…** deletes every image,
 table, list, nav/sidebar/footer…, or unwraps all links. The selector box removes anything matching a CSS
 selector. **Source** switches between the recipe card (on recipe pages), the reader-view article, the whole
 page, and your selection.
+
+### Editing text and HTML
+
+**Edit** makes the article, title block included, editable. A dashed line shows what you can type in.
+
+- **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo your typing while the cursor is in the text. The **Undo** and
+  **Redo** buttons work in bigger steps: a step is recorded after about a second without typing, and when you
+  leave the text or the tool.
+- Keys only edit text here. Delete, Backspace and the Shift / Alt / Ctrl tool shortcuts do not remove blocks,
+  and clicking a link does not open it. **Esc** goes back to Select.
+- Pasting inserts plain text, so the formatting and markup of where you copied from stay behind. Dragging
+  text or pictures in is switched off.
+- A title you type over is also used for the PDF and Markdown file names, the Markdown heading and the RSVP
+  reader. Other changes to the title block (author, site name, date) change the page and the PDF only.
+
+**Actions → Edit HTML…** is for markup. Pick a block with **Select** (**↑** while pointing at it picks the
+element around it) and the box shows its HTML; **Apply** (or **Ctrl+Enter**) puts yours in its place, and
+**Esc** cancels. Several blocks can be edited together if they are next to each other. An empty box deletes
+the block. You can use `style` and `class` attributes; scripts, event handlers, frames, forms, `<style>` and
+`id` attributes are removed, and you are told what was taken out. Use Custom CSS for styles that should apply
+to every page.
+
+Both kinds of change go into the undo history, print, and are saved by Save as Markdown (Markdown keeps the
+text and structure, not `style` or `class`). They belong to this tab only: closing it loses them, and
+TidyReader never changes the web page itself.
 
 ### Recipes
 
@@ -218,7 +245,7 @@ runs them in Firefox). The viewer can be developed without installing the extens
 injects `tests/shim.js`, a fake `browser.*` API.
 
 Layout: `background.js` (button → extract → open viewer), `content/recipe.js` and `content/extract.js` (run in the page),
-`lib/` (settings model, CSS generator, DOM operations, picker, presets, storage, Markdown and export, RSVP engine, link list), `viewer/` (the UI),
+`lib/` (settings model, CSS generator, DOM operations, picker, presets, storage, Markdown and export, RSVP engine, link list, text and HTML editing), `viewer/` (the UI),
 `vendor/` (see `vendor/README.md`: Mozilla Readability, Apache-2.0; DOMPurify, Apache-2.0 / MPL-2.0).
 
 The article is rendered inside a shadow root so custom CSS can never break the toolbar. All generated CSS

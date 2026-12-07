@@ -3,6 +3,7 @@
 <title>dom tests</title>
 <pre id="out">running…</pre>
 <div id="sandbox" style="position:absolute;left:0;top:0;width:600px"></div>
+<script src="../../vendor/purify.min.js"></script>
 <script type="module">
 import { assert, createRunner } from './runner.js';
 import * as ops from '../../lib/dom-ops.js';
@@ -11,6 +12,7 @@ import { hardenLinksAndImages } from '../../lib/content.js';
 import { EDITOR_CSS } from '../../lib/editor-css.js';
 import { buildCss } from '../../lib/css.js';
 import * as links from '../../lib/links.js';
+import { createTyping, editRun, htmlOf, replaceRun } from '../../lib/edit.js';
 
 const { test, run } = createRunner();
 
@@ -723,6 +725,176 @@ test('links: while editing, a click on the list neither deletes anything nor ope
   assert.equal(state.changes.length, 0);
   assert.equal(ops.serialize(s.root), before);
   picker.destroy();
+});
+
+// ---------------------------------------------------------------- the Edit tool and Edit HTML
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const typingStage = (html = '<p id="p">Hello</p>') => {
+  const s = stage(html);
+  s.commits = 0;
+  s.exits = 0;
+  s.typing = createTyping({ root: s.root, onCommit: () => s.commits++, onExit: () => s.exits++, delay: 40 });
+  return s;
+};
+const input = (el) => el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+
+test('edit tool: the picker stays out of the way, modifier keys and Delete included', () => {
+  const s = pickerStage(ARTICLE, 'edit');
+  mouse('mousemove', $(s.root, '#a1'), { shiftKey: true });
+  assert.equal($(s.root, '.pf-h-select, .pf-h-delete'), null, 'no highlight');
+  assert.equal(toolOf(s), 'edit');
+  const down = mouse('mousedown', $(s.root, '#a1'));
+  assert.ok(!down.defaultPrevented, 'the click can place a text cursor');
+  for (const init of [{}, { altKey: true }, { ctrlKey: true }, { shiftKey: true }]) mouse('click', $(s.root, '#a1'), init);
+  key('Delete');
+  key('Backspace');
+  assert.ok($(s.root, '#a1'), 'nothing was deleted');
+  assert.equal(s.state.changes.length, 0);
+  assert.equal(s.picker.selectionCount, 0);
+  s.picker.destroy();
+});
+
+test('edit tool: a click on a link places the cursor and does not open it', () => {
+  const s = pickerStage('<p>See <a href="https://a.test/">this</a></p>', 'edit');
+  assert.ok(mouse('click', $(s.root, 'a')).defaultPrevented);
+  s.picker.destroy();
+});
+
+test('picker: keys pressed inside editable text or a dialog are not commands, even from inside the shadow tree', () => {
+  const s = pickerStage('<p id="p">one</p><p id="q">two</p>', 'select');
+  mouse('click', $(s.root, '#p'));
+  s.root.setAttribute('contenteditable', 'true');
+  $(s.root, '#q').dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, composed: true, cancelable: true }));
+  assert.ok($(s.root, '#p'), 'typing target');
+  s.root.removeAttribute('contenteditable');
+  const dialog = document.createElement('dialog');
+  dialog.innerHTML = '<button>Apply</button>';
+  document.body.append(dialog);
+  dialog.querySelector('button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+  assert.ok($(s.root, '#p'), 'dialog target');
+  dialog.remove();
+  s.picker.destroy();
+});
+
+test('typing: start makes the article editable, stop puts it back, and nothing about it reaches the snapshot', () => {
+  const s = typingStage();
+  const before = ops.serialize(s.root);
+  s.typing.start();
+  assert.equal(s.root.getAttribute('contenteditable'), 'true');
+  assert.equal(ops.serialize(s.root), before);
+  s.typing.stop();
+  assert.equal(s.root.hasAttribute('contenteditable'), false);
+  assert.equal(s.commits, 0, 'nothing was typed, so nothing to record');
+});
+
+test('typing: one record after a pause, not one per key; stop and flush record what is waiting', async () => {
+  const s = typingStage();
+  s.typing.start();
+  input(s.root); input(s.root); input(s.root);
+  assert.equal(s.commits, 0, 'still typing');
+  await wait(120);
+  assert.equal(s.commits, 1);
+  input(s.root);
+  s.typing.flush();
+  assert.equal(s.commits, 2);
+  s.typing.flush();
+  assert.equal(s.commits, 2, 'nothing waiting');
+  input(s.root);
+  s.typing.stop();
+  assert.equal(s.commits, 3);
+  await wait(120);
+  assert.equal(s.commits, 3, 'the timer is gone');
+  input(s.root);
+  await wait(120);
+  assert.equal(s.commits, 3, 'stopped: no longer listening');
+});
+
+test('typing: Esc asks to leave, drop is refused', () => {
+  const s = typingStage();
+  s.typing.start();
+  s.root.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(s.exits, 1);
+  const drop = new Event('drop', { bubbles: true, cancelable: true });
+  s.root.dispatchEvent(drop);
+  assert.ok(drop.defaultPrevented);
+  s.typing.stop();
+});
+
+test('edit HTML: one block or neighbours, in page order; blocks that are apart are refused', () => {
+  const { root } = stage(ARTICLE);
+  const ids = (run) => run && run.map((e) => e.id);
+  assert.deepEqual(ids(editRun(root, [$(root, '#a2'), $(root, '#a1')])), ['a1', 'a2']);
+  assert.deepEqual(ids(editRun(root, [$(root, '#wrap'), $(root, '#deep')])), ['wrap'], 'a block inside a picked block is part of it');
+  assert.equal(editRun(root, [$(root, '#a1'), $(root, '#b1')]), null);
+  assert.equal(editRun(root, []), null);
+  assert.equal(editRun(root, [root]), null);
+});
+
+test('edit HTML: the box shows the article\'s HTML without what TidyReader adds, one block per line', () => {
+  const { root } = stage('<ul id="l" class="pf-sel"><li>One <a href="https://a.test/" target="_blank" rel="noopener noreferrer" data-pf-ref="1">link</a></li><li>Two<img src="data:," referrerpolicy="no-referrer"></li></ul>');
+  const html = htmlOf([$(root, '#l')]);
+  assert.ok(!/pf-sel|data-pf-ref|target=|rel=|referrerpolicy/.test(html), html);
+  assert.ok(html.includes('<a href="https://a.test/">link</a>'));
+  assert.ok(html.split('\n').length >= 3, html);
+  const pre = stage('<pre id="c"><div>line one</div><div>line two</div></pre>');
+  assert.equal(htmlOf([$(pre.root, '#c')]).split('\n').length, 1, 'no new lines inside <pre>');
+});
+
+test('edit HTML: replaces the block; style, class and the Break mark are kept; links are made safe', () => {
+  const { root } = stage('<p id="a">before</p><p id="b">old</p><p id="c">after</p>');
+  const { elements, removed } = replaceRun(
+    root,
+    [$(root, '#b')],
+    '<h2 style="text-align: center" class="mine" data-pf-break="page">New</h2><p>With a <a href="https://x.test/">link</a> and <img src="data:,"></p>',
+    window.DOMPurify,
+  );
+  assert.deepEqual([...root.children].map((e) => e.localName), ['p', 'h2', 'p', 'p']);
+  assert.equal(elements.length, 2);
+  assert.deepEqual(removed, []);
+  const h2 = $(root, 'h2');
+  assert.equal(h2.getAttribute('style'), 'text-align: center');
+  assert.equal(h2.className, 'mine');
+  assert.equal(h2.getAttribute('data-pf-break'), 'page');
+  assert.equal($(root, 'a').getAttribute('rel'), 'noopener noreferrer');
+  assert.equal($(root, 'a').getAttribute('target'), '_blank');
+  assert.equal($(root, 'img').getAttribute('referrerpolicy'), 'no-referrer');
+});
+
+test('edit HTML: scripts, handlers, frames, forms and <style> are removed, and named', () => {
+  const { root } = stage('<p id="b">old</p>');
+  const { removed } = replaceRun(
+    root,
+    [$(root, '#b')],
+    '<p onclick="alert(1)" id="pf-content">x<script>alert(2)<\/script></p><iframe src="https://x.test"></iframe><style>*{display:none}</style><a href="javascript:alert(3)">j</a>',
+    window.DOMPurify,
+  );
+  assert.equal(root.querySelectorAll('script, iframe, style, [onclick], [id]').length, 0);
+  assert.ok(!(root.querySelector('a').getAttribute('href') || '').startsWith('javascript:'));
+  for (const name of ['onclick', 'script', 'iframe']) assert.ok(removed.includes(name), name + ' in ' + removed);
+});
+
+test('edit HTML: a table row and a list item survive being parsed on their own', () => {
+  const t = stage('<table><tbody><tr id="r"><td>a</td></tr></tbody></table>');
+  replaceRun(t.root, [$(t.root, '#r')], '<tr><td>b</td><td>c</td></tr><tr><td>d</td></tr>', window.DOMPurify);
+  assert.equal(t.root.querySelectorAll('tbody > tr').length, 2);
+  assert.equal(t.root.querySelectorAll('td').length, 3);
+  const l = stage('<ul><li id="i">a</li><li>z</li></ul>');
+  replaceRun(l.root, [$(l.root, '#i')], '<li>b</li><li>c</li>', window.DOMPurify);
+  assert.deepEqual([...l.root.querySelectorAll('ul > li')].map((e) => e.textContent), ['b', 'c', 'z']);
+});
+
+test('edit HTML: an empty box deletes the run, and the wrapper it leaves empty', () => {
+  const { root } = stage('<p id="keep">k</p><div id="w"><p id="a">a</p><p id="b">b</p></div>');
+  replaceRun(root, [$(root, '#a'), $(root, '#b')], '   ', window.DOMPurify);
+  assert.equal($(root, '#w'), null);
+  assert.ok($(root, '#keep'));
+});
+
+test('edit HTML: the title block keeps its classes when edited, so its styles and switches still apply', () => {
+  const { root } = stage('<header class="pf-header"><div class="pf-top"><h1 class="pf-title">Old</h1></div></header>');
+  const title = $(root, '.pf-title');
+  replaceRun(root, [title], htmlOf([title]).replace('Old', 'New'), window.DOMPurify);
+  assert.equal($(root, '.pf-header .pf-top > h1.pf-title').textContent, 'New');
 });
 
 await run();

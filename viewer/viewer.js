@@ -14,9 +14,10 @@ import {
   jobForSource,
 } from '../lib/content.js';
 import { QUICK_REMOVE, removeBySelector, serialize } from '../lib/dom-ops.js';
+import { createTyping, editRun, htmlOf, replaceRun } from '../lib/edit.js';
 import { History } from '../lib/history.js';
 import { refreshLinkIndex } from '../lib/links.js';
-import { MODES, createPicker } from '../lib/picker.js';
+import { MODES, createPicker, isTyping } from '../lib/picker.js';
 import { EDITOR_CSS } from '../lib/editor-css.js';
 import { addImported, findPreset, isBuiltin, listPresets, makePreset, parseImport, serializeExport, uniqueName } from '../lib/presets.js';
 import * as store from '../lib/store.js';
@@ -50,6 +51,7 @@ let shadow;
 let root;
 let linksEl; // the "Links at the end" list: outside the editable article, rebuilt from it (lib/links.js)
 let picker;
+let typing; // the Edit tool: typing into the article (lib/edit.js)
 let sidebar;
 let prefsPanel;
 let rsvp;
@@ -98,6 +100,7 @@ async function main() {
   wirePresetPanel();
   wireTopbar();
   wireMoreMenu();
+  wireHtmlDialog();
 
   buildSourceSelect();
   loadSource(first, { replaceHistory: true });
@@ -161,6 +164,7 @@ function buildStage() {
     onSelection: updateSelectionBar,
     onInfo: showHoverInfo,
   });
+  typing = createTyping({ root, onCommit: commit, onExit: () => setMode('select') });
 }
 
 function applyStyles() {
@@ -178,6 +182,7 @@ function refreshLinks() {
 function loadSource(source, { replaceHistory = false } = {}) {
   const built = buildContent(S.job, source, sanitize);
   if (!built) return;
+  typing.flush(); // what was just typed gets its own undo step before the article is replaced
   S.source = built.source;
   // built.html is the escaped header plus the DOMPurify-sanitised page content (see lib/content.js).
   root.innerHTML = built.html;
@@ -208,8 +213,16 @@ function restoreSnapshot(snapshot) {
   updateHistoryButtons();
 }
 
-const undo = () => restoreSnapshot(history.undo());
-const redo = () => restoreSnapshot(history.redo());
+/** Undo and redo of whole steps. Anything typed but not yet recorded is recorded first, so it is not lost. */
+function undo() {
+  typing.flush();
+  restoreSnapshot(history.undo());
+}
+
+function redo() {
+  typing.flush();
+  restoreSnapshot(history.redo());
+}
 
 function updateHistoryButtons() {
   $('#undo').disabled = !history.canUndo;
@@ -237,6 +250,7 @@ const SELECTION_ACTIONS = [
   { id: 'delete', label: 'Delete', shortcut: 'Del' },
   { id: 'quote', label: 'Wrap in quote', hint: 'Put the selected blocks inside one block quote (blocks that are apart get one each)' },
   { id: 'unquote', label: 'Remove quote', hint: 'Take the selected blocks out of the quote around them' },
+  { id: 'html', label: 'Edit HTML…', hint: 'Change the HTML of one block, or of blocks that are next to each other' },
 ];
 
 let deleteMenu;
@@ -266,6 +280,7 @@ function buildToolbar() {
     const item = QUICK_REMOVE.find((q) => q.id === quick.value);
     quick.value = '';
     if (!item) return;
+    typing.flush();
     picker.clearHover();
     const n = item.run(root);
     if (n > 0) {
@@ -281,6 +296,7 @@ function buildToolbar() {
     e.preventDefault();
     const selector = $('#selector').value.trim();
     if (!selector) return;
+    typing.flush();
     const n = removeBySelector(root, selector);
     if (n < 0) return toast('That is not a valid CSS selector');
     if (n === 0) return toast('Nothing matched');
@@ -291,6 +307,8 @@ function buildToolbar() {
 }
 
 function setMode(id) {
+  if (id === 'edit') typing.start();
+  else typing.stop();
   S.mode = id;
   if (DELETE_TOOLS.includes(id)) S.deleteTool = id;
 
@@ -305,7 +323,7 @@ function setMode(id) {
     b.setAttribute('aria-checked', String(b.dataset.mode === id));
     if (b !== main) b.title = MODES[b.dataset.mode].hint;
   }
-  const extra = id === 'browse' ? '' : '  (Shift: select · Alt: delete section · Ctrl: delete to end · ↑/↓: widen or narrow)';
+  const extra = id === 'browse' || id === 'edit' ? '' : '  (Shift: select · Alt: delete section · Ctrl: delete to end · ↑/↓: widen or narrow)';
   const hint = $('#hint');
   hint.textContent = hint.title = MODES[id].hint + extra;
   picker.reset();
@@ -337,7 +355,50 @@ function runSelectionAction(id) {
   } else if (id === 'unquote') {
     const n = picker.unquoteSelected();
     toast(n ? `Removed ${plural(n, 'quote')}` : 'The selection is not inside a quote');
+  } else if (id === 'html') {
+    openHtmlEditor();
   }
+}
+
+// ================================================================== Edit HTML
+
+let htmlTarget = null; // { run, shown } while the dialog is open
+
+function openHtmlEditor() {
+  const run = editRun(root, picker.selected);
+  if (!run) return toast('To edit HTML, select one block, or blocks that are next to each other', 5000);
+  picker.clearHover();
+  const box = $('#html-text');
+  box.value = htmlOf(run);
+  htmlTarget = { run, shown: box.value };
+  $('#html-dialog').showModal();
+  box.focus();
+  box.setSelectionRange(0, 0);
+  box.scrollTop = 0;
+}
+
+function applyHtml() {
+  const target = htmlTarget;
+  const html = $('#html-text').value;
+  $('#html-dialog').close();
+  if (!target || html === target.shown || !target.run.every((el) => root.contains(el))) return;
+  const { removed } = replaceRun(root, target.run, html, window.DOMPurify);
+  picker.reset();
+  commit();
+  if (removed.length) toast(`Applied, but these were removed for safety: ${removed.join(', ')}`, 6000);
+}
+
+function wireHtmlDialog() {
+  const dialog = $('#html-dialog');
+  $('#html-apply').addEventListener('click', applyHtml);
+  $('#html-cancel').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => (htmlTarget = null));
+  $('#html-text').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      applyHtml();
+    }
+  });
 }
 
 let toastTimer;
@@ -357,11 +418,13 @@ function wireTopbar() {
     toast('Restored. Undo brings your edits back.');
   });
   $('#print').addEventListener('click', printNow);
-  window.addEventListener('beforeprint', () => picker.clearHover());
+  window.addEventListener('beforeprint', () => {
+    picker.clearHover();
+    nameThePrint(); // Ctrl+P and the browser's menu come this way
+  });
 
   document.addEventListener('keydown', (e) => {
-    const t = e.target;
-    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+    if (isTyping(e)) return; // in a text field, or typing in the article: Ctrl+Z is the browser's own
     if (!(e.ctrlKey || e.metaKey)) return;
     const key = e.key.toLowerCase();
     if (key === 'z') {
@@ -394,9 +457,23 @@ function runMore(id) {
   else if (id === 'settings') showExportSettings();
 }
 
+/** The title in the title block, if it has been typed over; otherwise ''. */
+function editedTitle() {
+  const tidy = (text) => String(text || '').replace(/\s+/g, ' ').trim();
+  const shown = tidy(root.querySelector('.pf-title')?.textContent);
+  return shown && shown !== tidy(jobForSource(S.job, S.source).title || 'Untitled') ? shown : '';
+}
+
+/** The job as exports and the RSVP reader should see it: the recipe's title, or the one typed over it. */
+function currentJob() {
+  const job = jobForSource(S.job, S.source);
+  return { ...job, title: editedTitle() || job.title };
+}
+
 async function saveMarkdown() {
+  typing.flush();
   try {
-    const { message } = await exportMarkdown({ job: jobForSource(S.job, S.source), root, prefs: prefsPanel.prefs });
+    const { message } = await exportMarkdown({ job: currentJob(), root, prefs: prefsPanel.prefs });
     toast(message, 7000);
   } catch (err) {
     toast((err && err.message) || 'Could not save the file', 7000);
@@ -406,7 +483,7 @@ async function saveMarkdown() {
 function openRsvp() {
   picker.clearHover();
   // The title is read first if the title block is switched on, like on the printed page.
-  const job = jobForSource(S.job, S.source); // the recipe card is titled by the recipe
+  const job = currentJob(); // the recipe card is titled by the recipe
   const title = normalizeSettings(S.settings).header.title ? job.title || '' : '';
   const blocks = readingBlocks(root, { title });
   if (!rsvp.open({ blocks, prefs: prefsPanel.prefs.rsvp, title: job.title || S.host })) toast('There is no text to read');
@@ -438,8 +515,14 @@ function onPrefsChanged() {
 function printNow() {
   picker.clearHover();
   picker.clearSelection();
-  document.title = S.job.title || 'TidyReader'; // becomes the suggested PDF file name
+  typing.flush();
+  nameThePrint();
   window.print();
+}
+
+/** The document title becomes the suggested PDF file name. */
+function nameThePrint() {
+  document.title = editedTitle() || S.job.title || 'TidyReader';
 }
 
 // ================================================================== sidebar chrome

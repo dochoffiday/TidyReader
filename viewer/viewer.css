@@ -235,9 +235,17 @@ body.sidebar-closed #toast { left: 50%; }
 #empty p { color: var(--muted); max-width: 46ch; margin: 0 auto; }
 
 /* ---- printing: only the sheet */
+/* ---- Edit HTML */
+#html-dialog { width: min(760px, calc(100vw - 40px)); padding: 16px; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+#html-dialog::backdrop { background: rgba(0,0,0,.35); }
+#html-dialog h2 { font-size: 14px; margin-bottom: 10px; }
+#html-dialog textarea { width: 100%; height: min(420px, 55vh); resize: vertical; font: 12px/1.5 Consolas, "Courier New", monospace; tab-size: 2; }
+#html-dialog p { margin: 8px 0 12px; }
+#html-dialog .row { justify-content: flex-end; margin: 0; }
+
 @media print {
   html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
-  #topbar, #toolbar, #status, #sidebar, #selbar, #toast, #empty, #rsvp { display: none !important; }
+  #topbar, #toolbar, #status, #sidebar, #selbar, #toast, #empty, #rsvp, #html-dialog { display: none !important; }
   #app { display: block !important; height: auto !important; }
   #stage { display: block !important; overflow: visible !important; padding: 0 !important; background: none !important; height: auto !important; }
 }

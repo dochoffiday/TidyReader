@@ -35,6 +35,7 @@
         </div>
         <div class="group">
           <button type="button" role="radio" data-mode="select">Select</button>
+          <button type="button" role="radio" data-mode="edit">Edit</button>
           <button type="button" role="radio" data-mode="span">Span</button>
           <button type="button" role="radio" data-mode="break">Break</button>
           <button type="button" role="radio" data-mode="browse">Browse</button>
@@ -42,7 +43,7 @@
       </div>
       <div id="selbar" role="group" aria-label="Selection">
         <span id="selcount" aria-live="polite">Nothing selected</span>
-        <span class="menu-host"><button type="button" id="sel-actions" class="primary" title="Do something with the selected blocks: delete them or wrap them in a quote" disabled>Actions <svg class="chev" width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span>
+        <span class="menu-host"><button type="button" id="sel-actions" class="primary" title="Do something with the selected blocks: delete them, wrap them in a quote or edit their HTML" disabled>Actions <svg class="chev" width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button></span>
         <button type="button" id="sel-clear" title="Clear the selection (Esc)" disabled>Clear</button>
       </div>
       <select id="quick-remove" aria-label="Remove all of one kind"></select>
@@ -272,6 +273,16 @@
       </div>
     </div>
   </div>
+
+  <dialog id="html-dialog" aria-labelledby="html-title">
+    <h2 id="html-title">Edit HTML</h2>
+    <textarea id="html-text" spellcheck="false" aria-label="HTML of the selected block"></textarea>
+    <p class="muted">Scripts, event handlers, frames, forms and &lt;style&gt; are removed. Empty the box to delete the block. Ctrl+Enter applies, Esc cancels.</p>
+    <div class="row buttons">
+      <button type="button" id="html-cancel">Cancel</button>
+      <button type="button" id="html-apply" class="primary">Apply</button>
+    </div>
+  </dialog>
 
   <datalist id="fonts"></datalist>
 

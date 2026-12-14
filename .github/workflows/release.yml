@@ -1,5 +1,8 @@
-# Signs TidyReader with Mozilla (unlisted: private, not on the public add-on store) and attaches the
-# signed .xpi to a GitHub Release. It runs when you push a tag that starts with "v", for example v0.1.2.
+# Sends a tagged version of TidyReader to Mozilla as a public (listed) version of the add-on on addons.mozilla.org,
+# and records it as a GitHub Release. It runs when you push a tag that starts with "v", for example v0.1.8.
+# It does not wait for Mozilla's review. Once the version is approved the store offers it, and copies installed
+# from the store update by themselves, so the GitHub Release carries no .xpi.
+# The add-on must already have a listed version: a new one takes its license from the one before.
 #
 # One-time setup, in the repository's Settings -> Secrets and variables -> Actions -> Secrets:
 #   WEB_EXT_API_KEY      the "JWT issuer" (key) from https://addons.mozilla.org/developers/addon/api/key/
@@ -9,7 +12,7 @@
 # printing it.
 #
 # To release: raise "version" in manifest.json and package.json, commit, then
-#   git tag v0.1.2 && git push origin v0.1.2
+#   git tag v0.1.8 && git push origin v0.1.8
 
 name: Release
 
@@ -84,25 +87,22 @@ jobs:
 
       # web-ext reads the key and secret from WEB_EXT_API_KEY / WEB_EXT_API_SECRET, so they never appear on the
       # command line. They come from the tidy-up step above (through GITHUB_ENV), not straight from the secrets.
-      - name: Sign with Mozilla (unlisted)
+      # --approval-timeout 0 stops as soon as Mozilla has accepted the upload. A review can take hours or days, and
+      # giving up while waiting would fail the run after the version number had already been used.
+      - name: Submit to Mozilla (listed)
         run: >
           npx --yes web-ext sign
           --source-dir .
           --artifacts-dir dist
-          --channel unlisted
+          --channel listed
+          --approval-timeout 0
           --ignore-files "tests/**" "node_modules/**" "dist/**" "package*.json"
-
-      - name: Name the signed file
-        run: |
-          ls -l dist
-          count=$(ls dist/*.xpi | wc -l)
-          if [ "$count" -ne 1 ]; then echo "::error::Expected one signed .xpi in dist/, found $count"; exit 1; fi
-          mv dist/*.xpi "dist/tidyreader-${VERSION}.xpi"
 
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "$GITHUB_REF_NAME" "dist/tidyreader-${VERSION}.xpi"
+          gh release create "$GITHUB_REF_NAME"
           --title "TidyReader ${VERSION}"
+          --notes "Sent to Mozilla for review. Once approved, it is on [addons.mozilla.org](https://addons.mozilla.org/firefox/search/?q=TidyReader)."
           --generate-notes

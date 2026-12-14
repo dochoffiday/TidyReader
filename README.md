@@ -9,15 +9,15 @@ from any other print extension).
 
 ## Install
 
-**Try it (lasts until Firefox restarts):** open `about:debugging#/runtime/this-firefox` →
-*Load Temporary Add-on…* → pick `manifest.json` in this folder.
+Get it from [addons.mozilla.org](https://addons.mozilla.org/firefox/search/?q=TidyReader) (search for
+*TidyReader*) and click **Add to Firefox**. Firefox keeps it up to date.
 
-**Keep it:** release Firefox only runs signed add-ons. Either
+**Try the code in this folder (lasts until Firefox restarts):** open `about:debugging#/runtime/this-firefox` →
+*Load Temporary Add-on…* → pick `manifest.json`.
 
-- submit `dist/tidyreader-0.1.0.zip` (built with `npm run build`) to <https://addons.mozilla.org/developers/>
-  as **"On your own"** (unlisted). Signing is free and automatic, and you get back an `.xpi` to install, or
-- use Firefox Developer Edition / Nightly, set `xpinstall.signatures.required` to `false` in
-  `about:config`, and install the zip from *Add-ons → ⚙ → Install Add-on From File*.
+**Keep an unreleased build:** release Firefox only runs signed add-ons, so use Firefox Developer Edition / Nightly,
+set `xpinstall.signatures.required` to `false` in `about:config`, and install the zip made by `npm run build` from
+*Add-ons → ⚙ → Install Add-on From File*.
 
 Needs Firefox 140 or newer.
 
@@ -251,10 +251,10 @@ Layout: `background.js` (button → extract → open viewer), `content/recipe.js
 The article is rendered inside a shadow root so custom CSS can never break the toolbar. All generated CSS
 is wrapped in `:where()` (zero specificity), which is why your own selectors always win.
 
-## Releasing a signed build
+## Releasing a new version
 
-Release Firefox only keeps add-ons that Mozilla has signed. `.github/workflows/release.yml` does the signing
-(unlisted: private, not on the public store) and attaches the signed `.xpi` to a GitHub Release.
+`.github/workflows/release.yml` sends a tagged version to Mozilla as a public (listed) version of the add-on and
+creates a GitHub Release for it.
 
 One-time setup: create an API key at <https://addons.mozilla.org/developers/addon/api/key/> and save its
 *JWT issuer* and *JWT secret* as repository secrets named `WEB_EXT_API_KEY` (the issuer) and
@@ -267,23 +267,27 @@ page (which invalidates the old secret). Copy both values from that page again a
 ones. The workflow strips spaces and line breaks around them, and its log says how long each value is and
 whether they look swapped (the issuer starts with `user:`), without printing them.
 
-Each release: raise `version` in `manifest.json` and `package.json` (Mozilla refuses a version it has already
-signed), commit, then
+Each release: raise `version` in `manifest.json` and `package.json` (Mozilla refuses a version number it has already
+seen), commit, then
 
 ```
-git tag v0.1.2
-git push origin v0.1.2
+git tag v0.1.8
+git push origin v0.1.8
 ```
 
-The workflow runs the tests and lint, checks that the tag matches both version numbers, signs, and creates the
-release.
+The workflow runs the tests and lint, checks that the tag matches both version numbers, submits the version, and
+creates the release. It does not wait for Mozilla's review, so the release has no `.xpi`. When the version is
+approved, the store offers it and installed copies update by themselves. Check its status, and add release notes,
+in the [Developer Hub](https://addons.mozilla.org/developers/addons). The license carries over from the previous
+listed version.
+
 A run always uses the workflow file as it was at the tagged commit. After fixing the workflow or the secrets
-because a run failed *before* signing succeeded (Mozilla has not seen the version, and no release exists), move the
-tag to the new commit: `git tag -d v0.1.4`, `git push origin :refs/tags/v0.1.4`, `git tag v0.1.4`,
-`git push origin v0.1.4`. If Mozilla did accept the upload, raise the version instead. Download the `.xpi` from it and install it with *Add-ons → ⚙ → Install Add-on From File…*. Firefox does
-not update the add-on by itself (that needs an `update_url` and a public place to host an `updates.json`).
-Signing by hand works too: `npx web-ext sign --channel unlisted --source-dir . --artifacts-dir dist` with
-`WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` set. The workflow has not been run against GitHub or Mozilla yet.
+because a run failed *before* Mozilla accepted the upload, move the tag to the new commit: `git tag -d v0.1.8`,
+`git push origin :refs/tags/v0.1.8`, `git tag v0.1.8`, `git push origin v0.1.8`. If Mozilla did accept the upload,
+raise the version instead; if only the GitHub Release is missing, create it on GitHub by hand.
+
+Submitting by hand works too: run `npm run build`, then upload the zip from `dist/` as a new version in the
+Developer Hub.
 
 ## License
 

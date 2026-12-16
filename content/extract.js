@@ -221,8 +221,11 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
   // Readability scores blocks of text and keeps the best one. On a long article that is the body (a <section>
   // of paragraphs) and not the <article> around it, so the picture in the article's <header> is thrown away.
   // (The Atlantic: a short, paywalled copy keeps it, the full essay does not.) After Readability has chosen,
-  // look in the live page for a picture that belongs to the same <article>, comes before the first paragraph
-  // and sits in a <figure>, and put it back at the top if the extracted text has no picture there.
+  // look in the live page for a picture that belongs to the same story (the <article>, or <main> on a page without
+  // one, as on The Athletic), comes before the first paragraph, and that the page set up as the story's own: in a
+  // <figure>, in a <header> (The New Yorker puts no <figure> around it), or in a wrapper whose class calls it the
+  // lead picture (The Athletic: Article_FeaturedImageContainer). Put it back at the top if the extracted text has
+  // no picture there.
   const squash = (text) => (text || '').replace(/\s+/g, ' ').trim();
   const LEAD_MIN_WIDTH = 300;
   const LEAD_MIN_HEIGHT = 120;
@@ -235,6 +238,14 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
     return false;
   }
 
+  // Lead, lede, hero or featured, followed by a word for a picture ("lead" alone would also match leaderboard ads).
+  const LEAD_WRAPPER = /(featured|lead|lede|hero)[-_]?(image|img|media|photo|picture|art|asset)/i;
+
+  function inLeadWrapper(img, story) {
+    for (let e = img; e && e !== story; e = e.parentElement) if (LEAD_WRAPPER.test(e.getAttribute('class') || '')) return true;
+    return false;
+  }
+
   /** The picture to put back, as { src, alt, caption }, or null when the text already has one or none fits. */
   function findLeadFigure(contentHtml) {
     const extracted = new DOMParser().parseFromString(contentHtml, 'text/html').body;
@@ -244,18 +255,21 @@ globalThis.__tidyreaderExtract = function __tidyreaderExtract() {
     if (present.some((img) => follows(img, first))) return null; // the text already opens with a picture
     const key = squash(first.textContent).slice(0, 60);
     const livePara = [...doc.querySelectorAll('p')].find((p) => squash(p.textContent).startsWith(key) && !isHidden(p));
-    const article = livePara && livePara.closest('article');
-    if (!article) return null;
+    const story = livePara && (livePara.closest('article') || livePara.closest('main, [role="main"]'));
+    if (!story) return null;
     const known = new Set(present.map((img) => img.getAttribute('src')));
-    for (const img of article.querySelectorAll('img')) {
+    for (const img of story.querySelectorAll('img')) {
       if (!follows(img, livePara)) break; // reached the text
       const figure = img.closest('figure');
-      if (!figure || !article.contains(figure) || hiddenWithin(img, article)) continue;
+      const inFigure = !!figure && story.contains(figure);
+      const header = img.closest('header');
+      const inHeader = !!header && story.contains(header);
+      if ((!inFigure && !inHeader && !inLeadWrapper(img, story)) || hiddenWithin(img, story)) continue;
       const box = img.getBoundingClientRect();
       if (box.width < LEAD_MIN_WIDTH || box.height < LEAD_MIN_HEIGHT) continue; // an avatar, an icon
       const src = shownSrc(img) || bestImageSrc(img);
       if (!src || known.has(src)) continue;
-      const caption = figure.querySelector('figcaption');
+      const caption = inFigure ? figure.querySelector('figcaption') : null;
       return { src, alt: img.getAttribute('alt') || '', caption: caption ? squash(caption.textContent) : '' };
     }
     return null;

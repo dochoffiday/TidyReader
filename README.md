@@ -203,9 +203,11 @@ Page content is run through DOMPurify before it is shown (no scripts, forms, fra
   An image that finished loading always gets the exact file the page loaded, never a different size from its
   `src` attribute, and an empty placeholder (a 1-pixel GIF, an empty SVG) is never used as the picture.
 - On a long article the text extractor (Readability) can keep only the body and drop the picture in the
-  article's header. TidyReader puts that lead picture back when it sits in a `<figure>` inside the same
-  `<article>`, comes before the first paragraph and is at least 300 x 120 pixels. A lead picture that is not in
-  a `<figure>` is not restored; switch Source to Whole page for those.
+  article's header. TidyReader puts that lead picture back when it is inside the story (the `<article>`, or
+  `<main>` on a page without one), comes before the first paragraph, is at least 300 x 120 pixels, and is in a
+  `<figure>`, a `<header>`, or a wrapper whose class names it as the lead, hero or featured picture. A credit line
+  is only kept when the picture is in a `<figure>`. A lead picture placed any other way is not restored; switch
+  Source to Whole page for those.
 - Substack footnotes are kept and shown after the text, each with its number at the start of its line, and
   the numbers in the text become superscripts (the links between the two are dropped: there is no page to
   jump around in). A note that starts with an image gets its number on a line of its own above it. Footnote

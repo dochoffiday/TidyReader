@@ -294,7 +294,47 @@ test('lead picture: a short article that already keeps it does not get a second 
   assert.ok(beforeFirstParagraph(job.article), 'and it is before the first paragraph');
 });
 
-test('lead picture: not added when it is too small, hidden, outside the article, or not in a figure', async () => {
+test('lead picture: one in the article <header> with no <figure> is put back too (The New Yorker)', async () => {
+  const w = await load('lead-long');
+  const d = w.document;
+  const holder = d.querySelector('.ArticleLeadArt_root');
+  holder.innerHTML = '<span><picture></picture></span>';
+  const img = d.createElement('img');
+  img.className = 'lead';
+  img.alt = 'A still from the film';
+  img.src = '/tests/fixtures/img/loaded-a.png';
+  holder.querySelector('picture').append(img);
+  await img.decode();
+  const job = w.__tidyreaderExtract();
+  assert.deepEqual(imgNames(job.article), ['loaded-a.png'], 'the lead picture, and not the 40px avatar: ' + imgNames(job.article));
+  assert.ok(beforeFirstParagraph(job.article), 'it comes before the first paragraph');
+  assert.ok(!/<figcaption/.test(job.article), 'no figure, so no credit line is made up');
+});
+
+test('lead picture: a page with no <article> still gets its featured picture back (The Athletic)', async () => {
+  const w = await load('lead-long');
+  const d = w.document;
+  // The Athletic's shape: <main><div wrapper><div featured picture><img></div><div text></div></div></main>.
+  const article = d.querySelector('article');
+  const wrapper = d.createElement('div');
+  wrapper.className = 'Article_ArticleWrapper__x1';
+  const holder = d.createElement('div');
+  holder.innerHTML = '<span></span>';
+  holder.firstChild.append(d.querySelector('.lead'));
+  wrapper.append(holder, article.querySelector(':scope > div'));
+  article.replaceWith(wrapper);
+  const run = () => imgNames(w.__tidyreaderExtract().article);
+
+  holder.className = 'PromoBanner__x1';
+  assert.deepEqual(run(), [], 'a big picture above the text that nothing marks as the lead is left out');
+  holder.className = 'Leaderboard_image__x1';
+  assert.deepEqual(run(), [], 'a leaderboard ad is not a lead picture');
+  holder.className = 'Article_FeaturedImageContainer__58xNR';
+  assert.deepEqual(run(), ['loaded-a.png'], 'the featured picture is put back');
+  assert.ok(beforeFirstParagraph(w.__tidyreaderExtract().article), 'before the first paragraph');
+});
+
+test('lead picture: not added when it is too small, hidden, or in neither a figure nor the article header', async () => {
   const w = await load('lead-long');
   const d = w.document;
   const run = () => imgNames(w.__tidyreaderExtract().article);
@@ -310,7 +350,12 @@ test('lead picture: not added when it is too small, hidden, outside the article,
   const loose = d.createElement('div');
   loose.append(...figure.childNodes);
   figure.replaceWith(loose);
-  assert.deepEqual(run(), [], 'a picture that is not in a <figure> is left out');
+  assert.deepEqual(run(), ['loaded-a.png'], 'without a <figure> it still counts, being in the article header');
+  const holder = d.querySelector('.ArticleLeadArt_root');
+  d.querySelector('article > header').after(holder);
+  assert.deepEqual(run(), ['loaded-a.png'], 'outside both, but its wrapper still names it the lead picture');
+  holder.className = 'wrap';
+  assert.deepEqual(run(), [], 'with nothing marking it as the lead it is left out');
 });
 
 const recipeDoc = (html) => articleDoc(html);

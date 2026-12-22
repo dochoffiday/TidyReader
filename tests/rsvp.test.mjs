@@ -10,6 +10,21 @@ test('tokenize: splits on whitespace, drops lone punctuation, keeps attached pun
   assert.deepEqual(tokenize(['', '   ', '— — —']), []);
 });
 
+test('tokenize: an em dash splits the words on either side of it, and the first one gets the clause pause', () => {
+  const t = tokenize(['a lot—except when']);
+  assert.deepEqual(words(t), ['a', 'lot—', 'except', 'when']);
+  assert.equal(t[1].pause, 1.5);
+  assert.deepEqual(words(tokenize(['one—two—three'])), ['one—', 'two—', 'three']);
+  assert.deepEqual(words(tokenize(['she said—“no”—and left'])), ['she', 'said—', '“no”—', 'and', 'left']);
+  assert.deepEqual(words(tokenize(['“I was going to—” he began'])), ['“I', 'was', 'going', 'to—”', 'he', 'began']);
+  assert.deepEqual(words(tokenize(['lot —except this'])), ['lot', '—except', 'this']);
+  assert.deepEqual(words(tokenize(['typed--like this, run with --help'])), ['typed--', 'like', 'this,', 'run', 'with', '--help']);
+});
+
+test('tokenize: en dashes and hyphens stay inside their word', () => {
+  assert.deepEqual(words(tokenize(['the 1990–1995 well-known run'])), ['the', '1990–1995', 'well-known', 'run']);
+});
+
 test('tokenize: pauses after commas, sentences and the end of each block; sentence starts', () => {
   const t = tokenize(['One, two. Three? Four', 'Five (six).']);
   assert.deepEqual(

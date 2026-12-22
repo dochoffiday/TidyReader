@@ -150,6 +150,7 @@ on), not the footnotes. **Space** plays and pauses (so does a click on the word)
 back or forward (**Shift** + arrow: one word), **↑ / ↓** change the speed by 25 words per minute, and the
 slider seeks. **Esc** closes it. Commas and full stops get a longer pause (switch that off in the settings),
 long words are shown a little longer, and the time left is shown. The speed you set is remembered.
+Words joined by an em dash are shown one at a time: “lot—except” is “lot—”, with a short pause, then “except”.
 
 ### Settings (right-hand panel)
 
